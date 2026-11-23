@@ -1,0 +1,151 @@
+@import "tailwindcss";
+
+/* =====================================================================
+   APEX design tokens. Ivory canvas, deep navy ink, muted teal + sage,
+   champagne accents. Use these via Tailwind utilities (bg-canvas,
+   text-ink-900, border-line, bg-champagne-100, shadow-card …).
+   ===================================================================== */
+@theme {
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-display: "Fraunces Variable", ui-serif, Georgia, serif;
+
+  /* Surfaces */
+  --color-canvas: #faf9f6;
+  --color-surface: #ffffff;
+  --color-muted: #f5f4ef;
+  --color-line: #ebe8e1;
+  --color-line-strong: #dfdbd2;
+
+  /* Ink (text) */
+  --color-ink-950: #0a1128;
+  --color-ink-900: #0f172a;
+  --color-ink-800: #1e293b;
+  --color-ink-700: #334155;
+  --color-ink-600: #475569;
+  --color-ink-500: #566275; /* ≥ 6:1 on white */
+  --color-ink-400: #6b7689; /* ≥ 4.5:1 on white/canvas (WCAG AA for small secondary text) */
+  --color-ink-300: #cbd5e1;
+
+  /* Deep navy (sidebar, emphasis) */
+  --color-navy-950: #081029;
+  --color-navy-900: #0b1533;
+  --color-navy-800: #111e44;
+  --color-navy-700: #172554;
+  --color-navy-600: #233572;
+  --color-navy-500: #34488f;
+
+  /* Brand teal (primary) */
+  --color-brand-50: #effbf8;
+  --color-brand-100: #d5f3ec;
+  --color-brand-200: #ade6d9;
+  --color-brand-300: #77d2c0;
+  --color-brand-400: #3fb8a3;
+  --color-brand-500: #14b8a6;
+  --color-brand-600: #0d9488;
+  --color-brand-700: #0f766e;
+  --color-brand-800: #115e59;
+  --color-brand-900: #134e4a;
+
+  /* Sage */
+  --color-sage-50: #f3f6f3;
+  --color-sage-100: #e5ece6;
+  --color-sage-200: #cfdcd1;
+  --color-sage-300: #aec3b2;
+  --color-sage-400: #8aa792;
+  --color-sage-500: #6b8b74;
+  --color-sage-600: #55715d;
+  --color-sage-700: #44594b;
+
+  /* Champagne */
+  --color-champagne-50: #fcf9f2;
+  --color-champagne-100: #f6eedd;
+  --color-champagne-200: #ecdcbb;
+  --color-champagne-300: #dfc595;
+  --color-champagne-400: #cfac72;
+  --color-champagne-500: #b89256;
+  --color-champagne-600: #9a7743;
+  --color-champagne-700: #7b5e36;
+
+  /* Elevation */
+  --shadow-card: 0 1px 2px rgb(15 23 42 / 0.04), 0 0 0 1px rgb(15 23 42 / 0.035);
+  --shadow-card-hover: 0 8px 24px -10px rgb(15 23 42 / 0.16), 0 0 0 1px rgb(15 23 42 / 0.05);
+  --shadow-pop: 0 18px 48px -12px rgb(10 17 40 / 0.28), 0 0 0 1px rgb(15 23 42 / 0.06);
+  --shadow-glow: 0 0 0 4px rgb(20 184 166 / 0.14);
+
+  --ease-out-soft: cubic-bezier(0.22, 1, 0.36, 1);
+
+  --animate-shimmer: shimmer 1.6s linear infinite;
+  --animate-fade-up: fade-up 0.45s var(--ease-out-soft) both;
+  --animate-pulse-ring: pulse-ring 2.2s ease-out infinite;
+
+  @keyframes shimmer {
+    from { background-position: -200% 0; }
+    to { background-position: 200% 0; }
+  }
+  @keyframes fade-up {
+    from { opacity: 0; transform: translateY(6px); }
+    to { opacity: 1; transform: none; }
+  }
+  @keyframes pulse-ring {
+    0% { box-shadow: 0 0 0 0 rgb(20 184 166 / 0.45); }
+    70% { box-shadow: 0 0 0 8px rgb(20 184 166 / 0); }
+    100% { box-shadow: 0 0 0 0 rgb(20 184 166 / 0); }
+  }
+}
+
+@layer base {
+  html {
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+    font-feature-settings: "cv11", "ss01", "ss03";
+  }
+  body {
+    @apply bg-canvas text-ink-900 font-sans;
+    font-size: 14px;
+    line-height: 1.5;
+  }
+  ::selection { background: rgb(20 184 166 / 0.2); }
+  :focus-visible { outline: 2px solid var(--color-brand-500); outline-offset: 2px; border-radius: 6px; }
+  button, [role="button"] { cursor: pointer; }
+  button:disabled { cursor: not-allowed; }
+  input[type="date"]::-webkit-calendar-picker-indicator { opacity: 0.55; cursor: pointer; }
+  .tabular { font-variant-numeric: tabular-nums; }
+}
+
+@layer components {
+  /* Subtle scrollbars */
+  .scroll-thin { scrollbar-width: thin; scrollbar-color: rgb(15 23 42 / 0.15) transparent; }
+  .scroll-thin::-webkit-scrollbar { width: 8px; height: 8px; }
+  .scroll-thin::-webkit-scrollbar-thumb { background: rgb(15 23 42 / 0.12); border-radius: 99px; border: 2px solid transparent; background-clip: content-box; }
+  .scroll-dark { scrollbar-color: rgb(255 255 255 / 0.12) transparent; }
+
+  /* Skeleton shimmer */
+  .skeleton {
+    background: linear-gradient(90deg, #f1efe9 0%, #f8f7f3 40%, #f1efe9 80%);
+    background-size: 200% 100%;
+    animation: var(--animate-shimmer);
+  }
+
+  /* Faint grid texture for hero areas */
+  .bg-grid {
+    background-image:
+      linear-gradient(to right, rgb(15 23 42 / 0.04) 1px, transparent 1px),
+      linear-gradient(to bottom, rgb(15 23 42 / 0.04) 1px, transparent 1px);
+    background-size: 28px 28px;
+  }
+}
+
+/* Sparkline line draw */
+.spark-draw { stroke-dasharray: 1; stroke-dashoffset: 1; animation: spark-draw 0.9s cubic-bezier(0.22, 1, 0.36, 1) forwards; }
+@keyframes spark-draw { to { stroke-dashoffset: 0; } }
+
+/* Recharts polish */
+.recharts-cartesian-axis-tick text { fill: var(--color-ink-400); font-size: 11.5px; }
+.recharts-cartesian-grid line { stroke: #efede7; }
+.recharts-tooltip-cursor { fill: rgb(15 23 42 / 0.03); }
+.recharts-surface { overflow: visible; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}

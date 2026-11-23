@@ -114,7 +114,8 @@ button{cursor:pointer}
 .iconbtn{width:44px;height:44px;border-radius:999px;border:1px solid var(--line2);background:transparent;display:grid;place-items:center;color:var(--ink);transition:border-color .2s,background .2s}
 .iconbtn:hover{border-color:var(--teal);color:var(--tealInk)}
 .menuBtn{display:none}
-@media(max-width:1060px){.nav,.hdrWa{display:none}.menuBtn{display:grid}}
+.nav a{white-space:nowrap}
+@media(max-width:1200px){.nav,.hdrWa{display:none}.menuBtn{display:grid}}
 @media(max-width:560px){.hdrBook{display:none}}
 
 /* mega menu */
@@ -136,7 +137,7 @@ button{cursor:pointer}
 .drawer.open .scrim{opacity:1}
 .drawer .panel{position:absolute;top:0;right:0;bottom:0;width:min(92vw,410px);background:var(--bg);padding:16px 22px 28px;overflow:auto;display:flex;flex-direction:column;gap:4px;transform:translateX(100%);transition:transform .35s var(--ease)}
 .drawer.open .panel{transform:none}
-.drawer .panel>a{padding:13px 2px;border-bottom:1px solid var(--line);text-decoration:none;color:var(--ink);font-family:"Fraunces",Georgia,serif;font-size:21px}
+.drawer .panel>a,.drawer #drawerLinks>a{padding:13px 2px;border-bottom:1px solid var(--line);text-decoration:none;color:var(--ink);font-family:"Fraunces",Georgia,serif;font-size:21px}
 .drawer details{border-bottom:1px solid var(--line)}
 .drawer summary{padding:13px 2px;font-family:"Fraunces",Georgia,serif;font-size:21px;list-style:none;display:flex;justify-content:space-between;cursor:pointer}
 .drawer details a{display:block;padding:7px 12px;text-decoration:none;color:var(--muted)}
@@ -738,6 +739,33 @@ table.t a{font-weight:700}
 @media(max-width:600px){.cd em{font-size:12px}.cd i{width:30px;height:30px;font-size:13px}.cd::before{top:14px}.course{padding:16px}}
 .trust span{padding-right:16px;margin-right:16px}
 
+/* ---------- v4 additions: consultation form fields, treatment groups, drawer ---------- */
+.bkg{display:grid;grid-template-columns:minmax(0,1fr);gap:14px}
+@media(min-width:600px){.bkg{grid-template-columns:repeat(2,minmax(0,1fr))}.bkg .full{grid-column:1/-1}}
+.pillset{border:0;margin:0;padding:0;min-width:0}
+.pillset legend{float:left;width:100%;padding:0;margin:0 0 6px;font-weight:700;font-size:14.5px}
+.pills{clear:both;display:flex;flex-wrap:wrap;gap:8px}
+.pill{position:relative;display:inline-flex}
+.pill input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
+.pill span{display:inline-flex;align-items:center;justify-content:center;min-height:46px;min-width:92px;padding:0 18px;border-radius:999px;border:1.5px solid var(--line);background:var(--bg);font-weight:600;font-size:15px;transition:border-color .2s,background .2s,color .2s,box-shadow .3s}
+.pill:hover span{border-color:var(--teal);box-shadow:0 8px 22px -10px var(--glow)}
+.pill input:checked+span{background:var(--sel);border-color:var(--sel);color:var(--selInk)}
+.pill input:focus-visible+span{outline:2.5px solid var(--teal);outline-offset:3px}
+.pillset.bad .pill span{border-color:var(--err)}
+.pillset .ferr{margin-top:6px}
+.inp[type=date]{display:block;min-height:50px}
+.inp[type=date]::-webkit-date-and-time-value{text-align:left}
+.qd{display:grid;gap:8px}
+.qd .lab{font-weight:700;font-size:14.5px}
+.book .qchips button[aria-pressed=true]{background:var(--sel);border-color:var(--sel);color:var(--selInk)}
+.bookGrid{grid-template-columns:minmax(0,1.2fr) minmax(0,1fr)}
+@media(max-width:900px){.bookGrid{grid-template-columns:minmax(0,1fr)}}
+a.fchip{display:inline-flex;align-items:center;text-decoration:none;color:var(--ink)}
+.fchip[aria-current=page]{background:var(--sel);border-color:var(--sel);color:var(--selInk)}
+.drawer #drawerLinks>a.d2{font-size:17px;padding:10px 2px;color:var(--muted)}
+.drawer #drawerLinks>a.dlogin{border:0;font:600 14px/1.4 "Manrope",system-ui,sans-serif;color:var(--muted);text-decoration:underline;text-underline-offset:3px;padding:16px 2px 0;align-self:flex-start}
+.ftr a.dlogin{color:var(--onEmMuted);text-decoration:underline;text-underline-offset:3px}
+
 </style>
 </head>
 <body>
@@ -783,11 +811,11 @@ table.t a{font-weight:700}
 <header class="hdr"><div class="wrap">
   <a class="logo" href="#" aria-label="APEX Speciality Clinic, home"><svg aria-hidden="true"><use href="#logo"/></svg><span style="margin:0"><b>APEX</b><span>Speciality Clinic</span></span></a>
   <nav class="nav" aria-label="Main">
-    <button class="nl" data-mega="1" aria-expanded="false" aria-controls="mega">Treatments <svg class="ic" style="width:16px;height:16px" aria-hidden="true"><use href="#i-chev"/></svg></button>
-    <a href="#concerns" data-nav="concerns">Concerns</a>
-    <a href="#dr-prernaa" data-nav="dr-prernaa">Dr Prernaa</a>
-    <a href="#clinic" data-nav="clinic">Clinic</a>
-    <a href="#fees" data-nav="fees">Fees</a>
+    <a href="#" data-nav="home">Home</a>
+    <a href="#dr-prernaa" data-nav="dr-prernaa">About Dr Prernaa</a>
+    <a href="#skin-treatments" data-nav="skin-treatments" aria-label="Skin treatments">Skin</a>
+    <a href="#hair-treatments" data-nav="hair-treatments" aria-label="Hair treatments">Hair</a>
+    <a href="#cosmetic-procedures" data-nav="cosmetic-procedures" aria-label="Cosmetic procedures">Cosmetic</a>
     <a href="#contact" data-nav="contact">Contact</a>
   </nav>
   <button class="iconbtn" data-open-search="1" aria-label="Search the site" style="margin-left:6px"><svg class="ic" aria-hidden="true"><use href="#i-search"/></svg></button>
@@ -1315,6 +1343,53 @@ const PLAN = {
   "microblading": [2, 42, 28], "intimate-peel": [4, 18, 5]
 };
 
+/* ---------- Consultation form: values shared with the clinic dashboard ----------
+   Must match SERVICES, GENDERS and PREFERRED_TIMES in apex-admin/src/types.ts exactly.
+   Enquiries are saved to localStorage["apex.leads"], which the dashboard at ./admin/ imports. */
+const SERVICES = [
+  "Acne and Pimple Treatment", "Acne Scar Treatment", "Pigmentation Treatment", "Melasma Treatment",
+  "Hair Fall Consultation", "Dandruff and Scalp Treatment", "Skin Allergy Consultation", "Eczema and Psoriasis Consultation",
+  "Anti-Aging Treatment", "Chemical Peels", "Laser Hair Reduction", "Skin Rejuvenation",
+  "Mole and Wart Consultation", "Cosmetic Dermatology", "General Skin Consultation"
+];
+const GENDERS = ["Female", "Male", "Other"];
+const PREFERRED_TIMES = ["11 AM – 1 PM", "1 PM – 4 PM", "4 PM – 7 PM", "7 PM – 9 PM", "Any time"];
+/* hour each window ends (24h, IST), to stop a window that has already passed today */
+const PT_END = { "11 AM – 1 PM": 13, "1 PM – 4 PM": 16, "4 PM – 7 PM": 19, "7 PM – 9 PM": 21 };
+const BOOK_AHEAD = 90; /* days ahead a preferred date can be */
+/* nearest service for the treatment ("t:") or concern ("c:") page a form is opened from */
+const SERVICE_FOR = {
+  "c:acne-scars-pores": "Acne and Pimple Treatment", "c:pigmentation": "Pigmentation Treatment", "c:unwanted-hair": "Laser Hair Reduction",
+  "c:hair-fall": "Hair Fall Consultation", "c:ageing-skin-quality": "Anti-Aging Treatment", "c:moles-skin-tags-warts": "Mole and Wart Consultation",
+  "c:eyebrows": "Cosmetic Dermatology", "c:intimate-care": "Pigmentation Treatment",
+  "t:laser-hair-reduction": "Laser Hair Reduction", "t:mnrf": "Acne Scar Treatment", "t:fractional-co2-laser": "Acne Scar Treatment",
+  "t:microneedling": "Acne Scar Treatment", "t:chemical-peels": "Chemical Peels", "t:intralesional-steroid": "General Skin Consultation",
+  "t:q-switched-laser": "Pigmentation Treatment", "t:carbon-laser-peel": "Skin Rejuvenation", "t:hydrafacial": "Skin Rejuvenation",
+  "t:gfc-mesotherapy": "Hair Fall Consultation", "t:botox": "Anti-Aging Treatment", "t:dermal-fillers": "Anti-Aging Treatment",
+  "t:hifu": "Anti-Aging Treatment", "t:skin-boosters": "Skin Rejuvenation", "t:rf-ablation": "Mole and Wart Consultation",
+  "t:mole-removal-surgery": "Mole and Wart Consultation", "t:cryotherapy": "Mole and Wart Consultation",
+  "t:microblading": "Cosmetic Dermatology", "t:intimate-peel": "Pigmentation Treatment"
+};
+
+/* ---------- Treatment groups for the main navigation (filtered views of the treatments index) ---------- */
+const TGROUPS = [
+  { key: "skin", route: "skin-treatments", name: "Skin treatments", preset: "s:General Skin Consultation", what: "skin",
+    lead: "Acne, acne scars, pigmentation and tan, skin tags, warts and moles, and darkening in skin folds. Every plan starts with an examination, and many include prescription creams alongside treatment in the clinic.",
+    note: "Rashes, skin allergies, eczema and psoriasis are assessed at a consultation and are usually treated with prescription care.",
+    concerns: ["acne-scars-pores", "pigmentation", "moles-skin-tags-warts", "intimate-care"],
+    slugs: ["chemical-peels", "q-switched-laser", "carbon-laser-peel", "mnrf", "fractional-co2-laser", "microneedling", "intralesional-steroid", "rf-ablation", "cryotherapy", "mole-removal-surgery", "intimate-peel"] },
+  { key: "hair", route: "hair-treatments", name: "Hair treatments", preset: "s:Hair Fall Consultation", what: "hair and scalp",
+    lead: "Hair fall, thinning, round bald patches and unwanted facial or body hair. Hair fall treatment starts with finding the cause, which may involve a scalp examination and blood tests.",
+    note: "Dandruff, an itchy or flaky scalp and other scalp conditions are assessed at a consultation and are usually treated with prescription care.",
+    concerns: ["hair-fall", "unwanted-hair"],
+    slugs: ["gfc-mesotherapy", "intralesional-steroid", "laser-hair-reduction"] },
+  { key: "cosmetic", route: "cosmetic-procedures", name: "Cosmetic procedures", preset: "s:Cosmetic Dermatology", what: "skin",
+    lead: "Expression lines, lost volume, sagging, dull or dehydrated skin, and sparse brows. The aim is to look fresh and like yourself, with results that build gradually.",
+    note: "Every cosmetic procedure starts with a consultation, and you will be told if a treatment is unlikely to help you.",
+    concerns: ["ageing-skin-quality", "pigmentation", "eyebrows"],
+    slugs: ["botox", "dermal-fillers", "skin-boosters", "hifu", "hydrafacial", "carbon-laser-peel", "microblading"] }
+];
+
 {
 /* ================= helpers ================= */
 document.documentElement.classList.add("js");
@@ -1440,54 +1515,92 @@ const draft = txt => PREVIEW ? `<span class="draft">${ic("edit")}${txt}</span>` 
 const regLine = () => SITE.regNo ? `Reg. No. ${esc(SITE.regNo)}` : (PREVIEW ? `<span class="draft">Reg. No. to be added</span>` : "");
 const sh = (title, sub, right = "") => `<div class="sh" data-r><div><span class="rule"></span><h2>${title}</h2></div><div>${sub ? `<p>${sub}</p>` : ""}${right ? `<div class="btns" style="margin-top:${sub ? 16 : 0}px">${right}</div>` : ""}</div></div>`;
 
-/* ================= consultation request (day + time, then details) ================= */
+/* ================= consultation request (one form: patient, concern, preferred date and time) ================= */
 const BK = {};
-function windows(d) { const h = SITE.hours[d]; if (!h) return []; const w = []; for (let a = h[0]; a < h[1]; a += 2) w.push([a, Math.min(a + 2, h[1])]); return w; }
-function openDays() {
-  const n = nowIST(), t0 = todayUTC(), out = [];
-  for (let i = 0; out.length < 9 && i < 16; i++) {
-    const ms = t0 + i * DAY, dow = new Date(ms).getUTCDay();
-    let w = windows(dow); if (i === 0) w = w.filter(x => x[0] > n.h + n.m / 60 + 0.5);
-    if (w.length) out.push({ ms, dow, w, lab: i === 0 ? "Today" : i === 1 ? "Tmrw" : DSH[dow] });
+const HEARD = ["Google search", "Google Maps", "Instagram", "Friend or family", "Practo or Lybrate", "Another doctor", "Other"];
+const BK_FIELDS = ["name", "phone", "email", "age", "gender", "concern", "date", "time", "consent"];
+const EMAIL_RE = /^[^\s@<>()",;:]+@[^\s@<>()",;:]+\.[a-z]{2,}$/i;
+const pad2 = n => String(n).padStart(2, "0");
+/* calendar dates as "YYYY-MM-DD" from UTC-midnight timestamps of the IST date (no toISOString, no time-zone drift) */
+const msYmd = ms => { const d = new Date(ms); return `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}`; };
+const ymdMs = v => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v || ""); if (!m) return NaN; const y = +m[1], mo = +m[2], d = +m[3], ms = Date.UTC(y, mo - 1, d), x = new Date(ms); return x.getUTCFullYear() === y && x.getUTCMonth() === mo - 1 && x.getUTCDate() === d ? ms : NaN; };
+const nowHrs = () => { const n = nowIST(); return n.h + n.m / 60; };
+/* "Sat 28 Nov, 4 PM – 7 PM" */
+const prefTxt = (v, pt) => { const ms = ymdMs(v); if (isNaN(ms)) return pt || ""; const d = new Date(ms); return `${DSH[d.getUTCDay()]} ${d.getUTCDate()} ${MSH[d.getUTCMonth()]}, ${pt === "Any time" ? "any time" : pt}`; };
+function dateErr(v) {
+  const ms = ymdMs(v), t0 = todayUTC();
+  if (isNaN(ms)) return "Please choose a preferred date.";
+  if (ms < t0) return "Please choose today or a later date.";
+  if (ms > t0 + BOOK_AHEAD * DAY) return "Please choose a date within the next 3 months.";
+  const dow = new Date(ms).getUTCDay(), hr = SITE.hours[dow];
+  if (!hr) return dow === 0 ? "The clinic is closed on Sundays. Please choose another day." : "The clinic is closed that day. Please choose another day.";
+  if (ms === t0 && nowHrs() >= hr[1] - 0.5) return "The clinic is closing for today. Please choose another day.";
+  return "";
+}
+function timeErr(v, pt) {
+  if (!PREFERRED_TIMES.includes(pt)) return "Please choose a preferred time.";
+  if (pt !== "Any time" && ymdMs(v) === todayUTC() && PT_END[pt] <= nowHrs() + 0.25) return "That time has already passed today. Please choose a later time or another day.";
+  return "";
+}
+/* the next few open days, as one-tap shortcuts for the date field */
+function quickDays(k = 6) {
+  const t0 = todayUTC(), out = [];
+  for (let i = 0; out.length < k && i < 14; i++) {
+    const ms = t0 + i * DAY, dow = new Date(ms).getUTCDay(), hr = SITE.hours[dow];
+    if (!hr || (i === 0 && nowHrs() >= hr[1] - 0.5)) continue;
+    out.push({ v: msYmd(ms), lab: i === 0 ? "Today" : i === 1 ? "Tomorrow" : `${DSH[dow]} ${new Date(ms).getUTCDate()} ${MSH[new Date(ms).getUTCMonth()]}` });
   }
   return out;
 }
-const slotTxt = (ms, w) => `${fmtD(ms)}, ${fmtH(w[0])} to ${fmtH(w[1])}`;
-function bookHTML(id, preset = "", modal = false) { BK[id] = { step: 1, day: null, slot: null, preset, modal }; return `<div class="book" id="${id}">${bookInner(id)}</div>`; }
+/* preset: "t:<treatment>", "c:<concern>", "s:<service>" or "" */
+const presetService = p => p && p.startsWith("s:") && SERVICES.includes(p.slice(2)) ? p.slice(2) : (SERVICE_FOR[p] || "");
+function bookHTML(id, preset = "", modal = false) { BK[id] = { preset, modal }; return `<div class="book" id="${id}">${bookInner(id)}</div>`; }
 function bookInner(id) {
-  const S = BK[id], days = openDays(), day = days.find(d => d.ms === S.day);
-  const head = `<div class="hd"><h3>${S.step === 1 ? (S.modal ? "Book a consultation" : "Choose a day and time") : "Your details"}</h3>${S.modal ? `<button class="iconbtn" data-close="1" aria-label="Close">${ic("close")}</button>` : `<span class="stepn">Step ${S.step} of 2</span>`}</div>
-    <div class="prog">${S.modal ? `<span>Step ${S.step} of 2</span>` : ""}<span class="bar"><i style="width:${S.step * 50}%"></i></span></div>`;
-  if (S.done) return S.done;
-  if (S.step === 1) return head + `<p style="margin:0">Pick a day and time that suits you. The clinic confirms by call or WhatsApp.</p>
-    <div class="fld"><label id="${id}-dl">Day</label><div class="days" role="group" aria-labelledby="${id}-dl">${days.map(d => { const dt = new Date(d.ms); return `<button type="button" class="day" data-bkday="${id}|${d.ms}" aria-pressed="${S.day === d.ms}"><small>${d.lab}</small><b>${dt.getUTCDate()}</b><small>${MSH[dt.getUTCMonth()]}</small></button>`; }).join("")}</div></div>
-    <div class="fld"><label id="${id}-tl">Time</label>${day ? `<div class="slots" role="group" aria-labelledby="${id}-tl">${day.w.map(w => `<button type="button" class="slot" data-bkslot="${id}|${w.join("-")}" aria-pressed="${S.slot === w.join("-")}">${fmtH(w[0])} to ${fmtH(w[1])}</button>`).join("")}</div>` : `<p class="small muted" style="margin:0">Choose a day to see times.</p>`}</div>
-    <div class="btns" style="justify-content:space-between;align-items:center"><button type="button" class="linkbtn" style="color:var(--tealInk)" data-bkskip="${id}">Any time is fine, just call me</button><button type="button" class="btn btn-em" data-bknext="${id}" ${S.day && S.slot ? "" : "disabled style=\"opacity:.45;pointer-events:none\""}>Continue ${ic("arrow")}</button></div>`;
-  const opt = (v, l) => `<option value="${esc(v)}" ${v === S.preset ? "selected" : ""}>${esc(l)}</option>`;
-  const when = S.slot ? slotTxt(S.day, S.slot.split("-").map(Number)) : "Any time in clinic hours";
-  return head + `<div class="sum">${ic("cal")}<span>${esc(when)}</span><button type="button" class="linkbtn" style="color:var(--tealInk)" data-bkback="${id}">Change</button></div>
+  const S = BK[id], close = `<button type="button" class="iconbtn" data-close="1" aria-label="Close">${ic("close")}</button>`;
+  if (S.done) return (S.modal ? `<div class="hd" style="justify-content:flex-end">${close}</div>` : "") + S.done;
+  const svc = presetService(S.preset), t0 = todayUTC(), db = (k, extra = "") => `id="${id}-${k}" aria-describedby="${id}-${k}-e"${extra}`;
+  const err = k => `<div class="ferr" id="${id}-${k}-e"></div>`;
+  return `<div class="hd"><h3>${S.modal ? "Book a consultation" : "Your consultation request"}</h3>${S.modal ? close : `<span class="stepn">About a minute</span>`}</div>
+  <p style="margin:0">Tell us who the visit is for and when suits you. The clinic confirms the time by call or WhatsApp.</p>
   <form class="bkf" data-bk="${id}" novalidate style="display:grid;gap:14px">
-    <div class="row2">
-      <div class="fld"><label for="${id}-name">Your name</label><input class="inp" id="${id}-name" name="name" autocomplete="name" maxlength="60" required><div class="ferr" id="${id}-name-e"></div></div>
-      <div class="fld"><label for="${id}-phone">Mobile number</label><div class="phone"><span>+91</span><input class="inp" id="${id}-phone" name="phone" inputmode="numeric" autocomplete="tel-national" maxlength="11" placeholder="10-digit mobile" required></div><div class="ferr" id="${id}-phone-e"></div></div>
+    <div class="bkg">
+      <div class="fld"><label for="${id}-name">Patient name</label><input class="inp" ${db("name")} name="name" autocomplete="name" maxlength="60" required>${err("name")}</div>
+      <div class="fld"><label for="${id}-phone">Mobile number</label><div class="phone"><span>+91</span><input class="inp" ${db("phone")} name="phone" inputmode="numeric" autocomplete="tel-national" maxlength="17" placeholder="10-digit mobile" required></div>${err("phone")}</div>
+      <div class="fld"><label for="${id}-email">Email <span class="opt-l">(optional)</span></label><input class="inp" type="email" ${db("email")} name="email" autocomplete="email" inputmode="email" maxlength="100" spellcheck="false" autocapitalize="off">${err("email")}</div>
+      <div class="fld"><label for="${id}-age">Age</label><input class="inp" ${db("age")} name="age" inputmode="numeric" maxlength="3" autocomplete="off" placeholder="In years" required>${err("age")}</div>
+      <fieldset class="pillset full" id="${id}-gender"><legend>Gender</legend><div class="pills">${GENDERS.map((g, i) => `<label class="pill"><input type="radio" name="gender" value="${g}" id="${id}-gender-${i}" aria-describedby="${id}-gender-e" required><span>${g}</span></label>`).join("")}</div>${err("gender")}</fieldset>
+      <div class="fld full"><label for="${id}-concern">Main skin or hair concern</label><select class="inp" ${db("concern")} name="concern" required><option value="" ${svc ? "" : "selected"}>Choose the closest match</option>${SERVICES.map(s => `<option value="${esc(s)}" ${s === svc ? "selected" : ""}>${esc(s)}</option>`).join("")}</select>${err("concern")}</div>
+      <div class="fld"><label for="${id}-date">Preferred date</label><input class="inp" type="date" ${db("date")} name="prefDate" min="${msYmd(t0)}" max="${msYmd(t0 + BOOK_AHEAD * DAY)}" required>${err("date")}</div>
+      <div class="fld"><label for="${id}-time">Preferred time</label><select class="inp" ${db("time")} name="prefTime" required><option value="" selected>Choose a time</option>${PREFERRED_TIMES.map(p => `<option value="${esc(p)}">${esc(p)}</option>`).join("")}</select>${err("time")}</div>
+      <div class="qd full"><span class="lab" id="${id}-qdl">Next open days</span><div class="qchips" role="group" aria-labelledby="${id}-qdl">${quickDays().map(q => `<button type="button" data-bkq="${id}|${q.v}" aria-pressed="false">${q.lab}</button>`).join("")}</div><p class="small muted" style="margin:0">Mon to Fri 12 PM to 9 PM, Sat 11 AM to 9 PM. The clinic is closed on Sundays.</p></div>
+      <div class="fld full"><label for="${id}-heard">How did you hear of us? <span class="opt-l">(optional)</span></label><select class="inp" id="${id}-heard" name="heard"><option value="">Prefer not to say</option>${HEARD.map(h => `<option>${h}</option>`).join("")}</select></div>
+      <div class="fld full"><label for="${id}-msg">Additional message <span class="opt-l">(optional; no medical reports here)</span></label><textarea class="inp" id="${id}-msg" name="msg" maxlength="500" style="min-height:72px"></textarea></div>
     </div>
-    <div class="row2">
-      <div class="fld"><label for="${id}-int">What is it about?</label><select class="inp" id="${id}-int" name="interest">${opt("", "General consultation")}<optgroup label="Concerns">${CONCERNS.map(c => opt("c:" + c.slug, c.name)).join("")}</optgroup><optgroup label="Treatments">${TREATMENTS.slice().sort((a, b) => a.name.localeCompare(b.name)).map(t => opt("t:" + t.slug, t.name)).join("")}</optgroup></select></div>
-      <div class="fld"><label for="${id}-heard">How did you hear of us? <span class="opt-l">(optional)</span></label><select class="inp" id="${id}-heard" name="heard"><option value="">Prefer not to say</option><option>Google search</option><option>Google Maps</option><option>Instagram</option><option>Friend or family</option><option>Practo or Lybrate</option><option>Another doctor</option><option>Other</option></select></div>
-    </div>
-    <div class="fld"><label for="${id}-msg">Anything we should know? <span class="opt-l">(optional; no medical reports here)</span></label><textarea class="inp" id="${id}-msg" name="msg" maxlength="500" style="min-height:72px"></textarea></div>
     <div class="notice"><p><b>How your details are used.</b> Only to reply to this request. They go to ${SITE.name} and nowhere else, and are deleted after 90 days if you do not become a patient. Withdraw consent any time on ${SITE.phoneDisp}. <a href="#privacy">Privacy notice</a></p></div>
-    <label class="consent"><input type="checkbox" name="consent" id="${id}-consent"><span>I agree to the clinic contacting me by phone or WhatsApp about this request.</span></label><div class="ferr" id="${id}-consent-e"></div>
+    <label class="consent"><input type="checkbox" name="consent" id="${id}-consent" aria-describedby="${id}-consent-e"><span>I agree to the clinic contacting me by phone, WhatsApp or email about this request.</span></label>${err("consent")}
     <button class="btn btn-em" type="submit">${ic("send")}Send request</button>
-    ${PREVIEW ? `<p class="small" style="margin:0">Preview: requests are saved on this device and appear in the <a href="#front-desk">front desk view</a>.</p>` : ""}
+    ${PREVIEW ? `<p class="small" style="margin:0">Preview: requests are saved on this device and appear in the <a href="#front-desk">front desk view</a> and the <a href="./admin/">clinic dashboard</a>.</p>` : ""}
   </form>`;
 }
 const redraw = id => { const el = document.getElementById(id); if (el) el.innerHTML = bookInner(id); };
+/* header, drawer and bar buttons carry no preset: fall back to the treatment, concern or group page they were pressed on */
+const pagePreset = () => { const p = curPage(); return TMAP[p] ? "t:" + p : p.startsWith("concern-") && CMAP[p.slice(8)] ? "c:" + p.slice(8) : ((TGROUPS.find(g => g.route === p) || {}).preset || ""); };
 function openBook(preset) {
-  BK.bm = { step: 1, day: null, slot: null, preset: preset || "", modal: true };
+  BK.bm = { preset: preset || pagePreset(), modal: true };
   $("#bookDlg").innerHTML = `<div class="book" id="bm">${bookInner("bm")}</div>`;
-  $("#bookOv").classList.add("open"); setTimeout(() => { const f = $("#bm .day"); if (f) f.focus(); }, 60);
+  $("#bookOv").classList.add("open"); setTimeout(() => { const f = document.getElementById("bm-name"); if (f) f.focus(); }, 60);
 }
+/* inline error: the existing .ferr + aria-invalid pattern; gender marks its radios and fieldset */
+function bkErr(id, k, msg) {
+  const er = document.getElementById(`${id}-${k}-e`); if (er) er.textContent = msg || "";
+  if (k === "gender") {
+    const fs = document.getElementById(`${id}-gender`); if (fs) fs.classList.toggle("bad", !!msg);
+    $$(`#${id} input[name=gender]`).forEach(r => msg ? r.setAttribute("aria-invalid", "true") : r.removeAttribute("aria-invalid"));
+    return;
+  }
+  const inp = document.getElementById(`${id}-${k}`); if (inp) msg ? inp.setAttribute("aria-invalid", "true") : inp.removeAttribute("aria-invalid");
+}
+const syncQuick = (f, v) => $$("[data-bkq]", f).forEach(b => b.setAttribute("aria-pressed", String(b.dataset.bkq.split("|")[1] === v)));
 
 /* ================= concern quiz ================= */
 let Q = { step: 0, c: null, s: null, dl: null };
@@ -1608,7 +1721,7 @@ function cxBody(i) {
 function home() {
   const feat = [...TREATMENTS.filter(t => t.featured), ...TREATMENTS.filter(t => !t.featured).slice(0, 4)];
   return {
-    title: `${SITE.name}, dermatologist in Bibwewadi, Pune`, desc: `Skin, hair and laser treatments by ${SITE.doctor}, ${SITE.degrees}, at ${SITE.name}, Bibwewadi, Pune.`,
+    title: `${SITE.name}, dermatologist in Bibwewadi, Pune`, desc: `Skin, hair and laser treatments by ${SITE.doctor}, ${SITE.degrees}, at ${SITE.name}, Bibwewadi, Pune.`, nav: "home",
     html: `<section class="hero"><div class="orbs" aria-hidden="true"><i></i><i></i><i></i></div><div class="wrap heroGrid">
       <div data-r><h1>Skin, hair and laser care in Bibwewadi, Pune</h1>
         <p class="sub"><b>${SITE.doctor}, ${SITE.degrees}, dermatologist.</b> Every treatment starts with a consultation and a plan explained plainly: sessions, downtime, risks and cost.</p>
@@ -1677,37 +1790,47 @@ function home() {
   };
 }
 
-let tState = { q: "", c: "", dl: -1, view: "cards", sort: "name" };
-function treatmentsIdx() {
+/* filter state per view: all treatments, or one of TGROUPS */
+const tStates = {};
+const groupOf = t => TGROUPS.find(g => g.slugs.includes(t.slug));
+const groupNav = cur => `<nav class="chips" aria-label="Treatment groups" style="margin-top:20px"><a class="fchip" href="#treatments" ${cur === "treatments" ? 'aria-current="page"' : ""}>All treatments</a>${TGROUPS.map(g => `<a class="fchip" href="#${g.route}" ${cur === g.route ? 'aria-current="page"' : ""}>${esc(g.name)}</a>`).join("")}</nav>`;
+function treatmentsIdx(g) {
+  const tState = tStates[g ? g.key : "all"] || (tStates[g ? g.key : "all"] = { q: "", c: "", dl: -1, view: "cards", sort: "name" });
+  const pool = g ? g.slugs.map(s => TMAP[s]).filter(Boolean) : TREATMENTS;
+  const cons = g ? g.concerns.map(s => CMAP[s]).filter(c => c && pool.some(t => t.concerns.includes(c.slug))) : CONCERNS;
+  if (tState.c && !cons.some(c => c.slug === tState.c)) tState.c = "";
+  const noun = g ? g.name.toLowerCase() : "treatments";
   return {
-    title: `Treatments · ${SITE.name}, Bibwewadi, Pune`, desc: "Every treatment offered at APEX Speciality Clinic, with sessions, downtime and aftercare.", nav: "treatments",
-    html: `<section class="phead"><div class="wrap">${crumbs([["Home", ""], ["Treatments"]])}<h1>Treatments</h1><p class="lead">${TREATMENTS.length} treatments for skin, hair and growths. Filter by concern or by how much downtime you can manage, or compare them side by side.</p></div></section>
+    title: g ? `${g.name} · ${SITE.name}, Bibwewadi, Pune` : `Treatments · ${SITE.name}, Bibwewadi, Pune`,
+    desc: g ? `${g.name} at ${SITE.name}, Bibwewadi, Pune, with sessions, downtime and aftercare.` : "Every treatment offered at APEX Speciality Clinic, with sessions, downtime and aftercare.", nav: g ? g.route : "treatments",
+    html: `<section class="phead"><div class="wrap">${crumbs(g ? [["Home", ""], ["Treatments", "treatments"], [g.name]] : [["Home", ""], ["Treatments"]])}<h1>${g ? esc(g.name) : "Treatments"}</h1><p class="lead">${g ? `${esc(g.lead)}` : `${TREATMENTS.length} treatments for skin, hair and growths. Filter by concern or by how much downtime you can manage, or compare them side by side.`}</p>${g && g.note ? `<p class="muted" style="max-width:62ch;margin:10px 0 0">${esc(g.note)}</p>` : ""}${groupNav(g ? g.route : "treatments")}</div></section>
     <section class="band" style="padding-top:32px"><div class="wrap">
       <div class="filters">
-        <div class="search">${ic("search")}<label class="sr" for="tq">Search treatments</label><input class="inp" id="tq" type="search" placeholder="Search, for example: pimple scars, tan, hair fall, warts" value="${esc(tState.q)}"></div>
-        <div class="chips" role="group" aria-label="Concern"><button class="fchip" data-c="" aria-pressed="${!tState.c}">All concerns</button>${CONCERNS.map(c => `<button class="fchip" data-c="${c.slug}" aria-pressed="${tState.c === c.slug}">${esc(c.nav)}</button>`).join("")}</div>
+        <div class="search">${ic("search")}<label class="sr" for="tq">Search ${esc(noun)}</label><input class="inp" id="tq" type="search" placeholder="Search, for example: pimple scars, tan, hair fall, warts" value="${esc(tState.q)}"></div>
+        <div class="chips" role="group" aria-label="Concern"><button class="fchip" data-c="" aria-pressed="${!tState.c}">All concerns</button>${cons.map(c => `<button class="fchip" data-c="${c.slug}" aria-pressed="${tState.c === c.slug}">${esc(c.nav)}</button>`).join("")}</div>
         <div style="display:flex;gap:12px;flex-wrap:wrap;justify-content:space-between;align-items:center">
           <div class="seg" role="group" aria-label="Downtime">${["Any downtime", ...DL].map((x, i) => `<button data-dl="${i - 1}" aria-pressed="${tState.dl === i - 1}">${x}</button>`).join("")}</div>
           <div class="seg" role="group" aria-label="View"><button data-view="cards" aria-pressed="${tState.view === "cards"}">Cards</button><button data-view="table" aria-pressed="${tState.view === "table"}">Compare</button></div>
         </div>
       </div>
       <p class="muted small" id="tcount" aria-live="polite"></p><div id="tlist"></div></div></section>
-    ${ctaBand("", "Not sure where to start?", "Book a consultation. Dr Prernaa will examine your skin and suggest what suits it, if anything is needed at all.")}`,
+    ${ctaBand(g ? g.preset : "", "Not sure where to start?", `Book a consultation. Dr Prernaa will examine your ${g ? g.what : "skin"} and suggest what suits you, if anything is needed at all.`)}`,
     mount() {
       const draw = () => {
         const q = tState.q.trim().toLowerCase();
-        let list = TREATMENTS.filter(t => (!tState.c || t.concerns.includes(tState.c)) && (tState.dl < 0 || t.f.dl === tState.dl) && (!q || (t.name + " " + t.short + " " + t.aka).toLowerCase().includes(q)));
+        let list = pool.filter(t => (!tState.c || t.concerns.includes(tState.c)) && (tState.dl < 0 || t.f.dl === tState.dl) && (!q || (t.name + " " + t.short + " " + t.aka).toLowerCase().includes(q)));
         list = list.slice().sort((a, b) => tState.sort === "dl" ? a.f.dl - b.f.dl || a.name.localeCompare(b.name) : a.name.localeCompare(b.name));
-        $("#tcount").textContent = `Showing ${list.length} of ${TREATMENTS.length} treatments`;
+        $("#tcount").textContent = `Showing ${list.length} of ${pool.length} ${noun}`;
         $("#tlist").innerHTML = !list.length ? `<div class="empty">No treatment matches that. Try another word, or <a href="${wa(waMsg())}" target="_blank" rel="noopener" data-wa="empty">ask the clinic on WhatsApp</a>.</div>` :
           tState.view === "cards" ? `<div class="grid g3">${list.map(t => tCard(t).replace(" data-r", "")).join("")}</div>` :
             `<div class="scroll"><table class="t stack"><thead><tr><th><button data-sort="name">Treatment ${tState.sort === "name" ? "↓" : ""}</button></th><th>Sessions</th><th>Spacing</th><th>Session time</th><th><button data-sort="dl">Downtime ${tState.sort === "dl" ? "↓" : ""}</button></th></tr></thead><tbody>${list.map(t => `<tr><td data-l="Treatment"><a href="#${t.slug}">${esc(t.name)}</a></td><td data-l="Sessions">${esc(t.f.sessions)}</td><td data-l="Spacing">${esc(t.f.interval)}</td><td data-l="Session time">${esc(t.f.time)}</td><td data-l="Downtime">${esc(t.f.downtime)}</td></tr>`).join("")}</tbody></table></div>`;
       };
       draw();
       $("#tq").addEventListener("input", e => { tState.q = e.target.value; draw(); });
-      $(".filters").addEventListener("click", e => {
+      const flt = $(".filters");
+      flt.addEventListener("click", e => {
         const b = e.target.closest("button"); if (!b) return;
-        if ("c" in b.dataset) { tState.c = b.dataset.c; $$(".fchip").forEach(x => x.setAttribute("aria-pressed", x === b)); }
+        if ("c" in b.dataset) { tState.c = b.dataset.c; $$("[data-c]", flt).forEach(x => x.setAttribute("aria-pressed", x === b)); }
         if ("dl" in b.dataset) { tState.dl = +b.dataset.dl; $$("[data-dl]").forEach(x => x.setAttribute("aria-pressed", x === b)); }
         if ("view" in b.dataset) { tState.view = b.dataset.view; $$("[data-view]").forEach(x => x.setAttribute("aria-pressed", x === b)); }
         draw();
@@ -1722,9 +1845,10 @@ function treatment(t) {
   const cons = t.concerns.map(s => CMAP[s]).filter(Boolean);
   const rel = TREATMENTS.filter(x => x !== t && x.concerns.some(c => t.concerns.includes(c))).slice(0, 6);
   const li = (a, cls) => `<ul class="${cls}">${a.map(x => `<li>${esc(x)}</li>`).join("")}</ul>`;
+  const grp = groupOf(t);
   return {
-    title: `${t.name} in Bibwewadi, Pune · ${SITE.name}`, desc: t.short, nav: "treatments",
-    html: `<section class="phead"><div class="wrap">${crumbs([["Home", ""], ["Treatments", "treatments"], [tName(t)]])}
+    title: `${t.name} in Bibwewadi, Pune · ${SITE.name}`, desc: t.short, nav: grp ? grp.route : "treatments",
+    html: `<section class="phead"><div class="wrap">${crumbs([["Home", ""], grp ? [grp.name, grp.route] : ["Treatments", "treatments"], [tName(t)]])}
       <h1 id="pageTitle" style="view-transition-name:ttl">${esc(t.name)}</h1><p class="lead">${esc(t.short)}</p>
       <div class="chips" style="margin-top:16px">${cons.map(c => `<a class="chip t" href="#concern-${c.slug}">${esc(c.nav)}</a>`).join("")}<span class="chip">${DL[t.f.dl]}</span></div>
       <div class="btns">${bookBtn("t:" + t.slug)}${waBtn(waMsg(t), "Ask about " + inName(t), "head", "btn btn-line", t)}</div></div></section>
@@ -1806,6 +1930,21 @@ function contact() {
         <div class="card" data-r style="--d:2"><h3 style="margin-bottom:12px">Timings</h3>${hoursTable()}</div>
       </div>
       <div data-r>${bookHTML("bk-contact", "")}</div>
+    </div></section>`
+  };
+}
+
+function bookPage() {
+  return {
+    title: `Book a consultation · ${SITE.name}, Bibwewadi, Pune`, desc: `Request a consultation with ${SITE.doctor}, ${SITE.degrees}, at ${SITE.name}, Bibwewadi, Pune.`, nav: "book",
+    html: `<section class="phead"><div class="wrap">${crumbs([["Home", ""], ["Book a consultation"]])}<h1>Book a consultation</h1><p class="lead">Tell the clinic who the visit is for, what you would like help with and when suits you. The front desk confirms the time by call or WhatsApp.</p><div class="btns">${statusChip("lt")}</div></div></section>
+    <section class="band"><div class="wrap ctaGrid bookGrid">
+      <div data-r>${bookHTML("bk-book", "")}</div>
+      <div style="display:grid;gap:16px;align-content:start">
+        <div class="card" data-r style="--d:1"><h3 style="margin-bottom:12px">What happens next</h3><ul class="ticks"><li>The front desk calls or WhatsApps you during clinic hours to confirm a time.</li><li>Your first visit is a consultation with ${SITE.doctor}. The fee is ${SITE.fee}.</li><li>Bring a list of the medicines and skincare you use, and any previous prescriptions or reports.</li><li>Treatment is discussed only after the doctor has examined you, with sessions, downtime, risks and cost explained first.</li></ul></div>
+        <div class="card" data-r style="--d:2"><h3 style="margin-bottom:12px">Timings</h3>${hoursTable()}</div>
+        <div class="card" data-r style="--d:3"><h3 style="margin-bottom:12px">Prefer to talk?</h3><p class="muted">For anything urgent, or to book straight away, call or WhatsApp the clinic.</p><div class="btns">${waBtn("Hi, I'd like to book a consultation.", "WhatsApp", "book-page", "btn btn-wa btn-sm")}${callBtn("btn btn-line btn-sm", "book-page")}</div></div>
+      </div>
     </div></section>`
   };
 }
@@ -1915,7 +2054,7 @@ function legal(kind) {
   const P = {
     privacy: ["Privacy notice", `<p>This notice explains how ${SITE.name} ("the clinic") handles personal data collected through this website, in line with India's Digital Personal Data Protection Act, 2023 and its Rules.</p>
       <h2>Who is responsible</h2><p>The clinic is the data fiduciary for enquiries sent through this website. Contact: ${SITE.name}, ${SITE.addr1}, ${SITE.addr2}, ${SITE.city}. Phone and WhatsApp: ${SITE.phoneDisp}.</p>
-      <h2>What we collect</h2><ul><li>Your name and mobile number</li><li>The concern or treatment you ask about, your preferred time to be called and how you heard about the clinic</li><li>Any message you choose to write</li><li>The website page you sent the enquiry from</li></ul><p>We do not ask for medical reports, photos or your date of birth through the website.</p>
+      <h2>What we collect</h2><ul><li>The patient's name, age and gender, a mobile number and, if you choose to give it, an email address</li><li>The main concern you ask about, your preferred date and time for a consultation and how you heard about the clinic</li><li>Any message you choose to write</li><li>The website page you sent the enquiry from</li></ul><p>We do not ask for medical reports, photos or your date of birth through the website.</p>
       <h2>Why we use it</h2><p>Only to respond to your enquiry and, if you wish, to book a consultation. We do not use it for advertising and do not sell or share it.</p>
       <h2>Who receives it</h2><p>Only the clinic's front desk and doctor. The website's technical providers process it on the clinic's behalf to deliver it.</p>
       <h2>How long we keep it</h2><p>Enquiries are deleted after 90 days unless you become a patient, in which case your records are kept as medical records rules require.</p>
@@ -1933,58 +2072,67 @@ function seed() {
   if (store.get("seeded", false)) return;
   const n = Date.now(), H = 36e5;
   store.set("leads", [
-    { id: "APX-S1", sample: 1, ts: n - 0.6 * H, name: "Sneha P.", phone: "9000000011", interest: "t:laser-hair-reduction", pref: "6 PM to 9 PM", heard: "Google search", msg: "Upper lip and chin. How many sessions?", page: "laser-hair-reduction", status: "new" },
-    { id: "APX-S2", sample: 1, ts: n - 3.2 * H, name: "Aditi S.", phone: "9000000012", interest: "t:hydrafacial", pref: "Saturday", heard: "Google Maps", msg: "", page: "hydrafacial", status: "new" },
-    { id: "APX-S3", sample: 1, ts: n - 27 * H, name: "Rohan M.", phone: "9000000013", interest: "c:acne-scars-pores", pref: "", heard: "Instagram", msg: "Old acne scars on cheeks", page: "home", status: "contacted" },
-    { id: "APX-S4", sample: 1, ts: n - 53 * H, name: "Meera J.", phone: "9000000014", interest: "t:gfc-mesotherapy", pref: "3 PM to 6 PM", heard: "Friend or family", msg: "", page: "concern-hair-fall", status: "booked" }
+    { id: "APX-S1", sample: 1, ts: n - 0.6 * H, name: "Sneha P.", phone: "9000000011", email: "", age: 27, gender: "Female", concern: "Laser Hair Reduction", interest: "t:laser-hair-reduction", pref: "6 PM to 9 PM", heard: "Google search", msg: "Upper lip and chin. How many sessions?", page: "laser-hair-reduction", status: "new" },
+    { id: "APX-S2", sample: 1, ts: n - 3.2 * H, name: "Aditi S.", phone: "9000000012", email: "", age: 31, gender: "Female", concern: "Skin Rejuvenation", interest: "t:hydrafacial", pref: "Saturday", heard: "Google Maps", msg: "", page: "hydrafacial", status: "new" },
+    { id: "APX-S3", sample: 1, ts: n - 27 * H, name: "Rohan M.", phone: "9000000013", email: "", age: 24, gender: "Male", concern: "Acne Scar Treatment", interest: "c:acne-scars-pores", pref: "", heard: "Instagram", msg: "Old acne scars on cheeks", page: "home", status: "contacted" },
+    { id: "APX-S4", sample: 1, ts: n - 53 * H, name: "Meera J.", phone: "9000000014", email: "", age: 38, gender: "Female", concern: "Hair Fall Consultation", interest: "t:gfc-mesotherapy", pref: "3 PM to 6 PM", heard: "Friend or family", msg: "", page: "concern-hair-fall", status: "booked" }
   ]);
   const pages = ["laser-hair-reduction", "home", "mnrf", "gfc-mesotherapy", "contact", "hydrafacial", "concern-pigmentation", "q-switched-laser"], pos = ["bar", "head", "aside", "cta", "hero"], r = rng(42), ev = [];
   for (let i = 0; i < 18; i++) ev.push({ ev: r() < 0.7 ? "whatsapp_click" : r() < 0.6 ? "call_click" : "directions_click", ts: n - r() * 6 * 24 * H, page: pages[Math.floor(r() * pages.length)], pos: pos[Math.floor(r() * pos.length)], sample: 1 });
   store.set("events", ev.sort((a, b) => b.ts - a.ts));
   store.set("seeded", true);
 }
-const interestName = v => !v ? "General consultation" : v.startsWith("t:") ? (TMAP[v.slice(2)] ? TMAP[v.slice(2)].name : v) : (CMAP[v.slice(2)] ? CMAP[v.slice(2)].name : v);
-const pageName = p => p === "home" ? "Home" : TMAP[p] ? tName(TMAP[p]) : p.startsWith("concern-") && CMAP[p.slice(8)] ? CMAP[p.slice(8)].nav : p.replace(/-/g, " ");
+const interestName = v => !v ? "General consultation" : v.startsWith("s:") ? v.slice(2) : v.startsWith("t:") ? (TMAP[v.slice(2)] ? TMAP[v.slice(2)].name : v) : (CMAP[v.slice(2)] ? CMAP[v.slice(2)].name : v);
+/* newer rows carry the dashboard's service name; older rows only have interest */
+const leadTopic = l => l.concern || interestName(l.interest);
+const PAGE_NAMES = { home: "Home", book: "Book a consultation", treatments: "All treatments", concerns: "Concerns", "dr-prernaa": "Dr Prernaa", clinic: "The clinic", fees: "Fees", faq: "Questions", contact: "Contact", ...Object.fromEntries(TGROUPS.map(g => [g.route, g.name])) };
+const pageName = p => PAGE_NAMES[p] || (TMAP[p] ? tName(TMAP[p]) : p.startsWith("concern-") && CMAP[p.slice(8)] ? CMAP[p.slice(8)].nav : String(p || "").replace(/-/g, " "));
 const ago = ts => { const m = Math.round((Date.now() - ts) / 6e4); return m < 1 ? "just now" : m < 60 ? m + " min ago" : m < 1440 ? Math.round(m / 60) + " h ago" : Math.round(m / 1440) + " d ago"; };
 let fdTab = "leads", fdFilter = "all", fdShow = false;
 function frontDesk() {
   return {
     title: `Front desk · ${SITE.name}`, desc: "Front desk enquiry inbox (preview).", nav: "front-desk",
     html: `<section class="phead"><div class="wrap">${crumbs([["Home", ""], ["Front desk"]])}<h1>Front desk</h1>
-      <p class="lead">Every website enquiry arrives here with the treatment, the page it came from and how the patient heard about the clinic. At launch these go straight into the clinic's CRM, or a secure sheet with an alert to the front desk.</p>
-      ${PREVIEW ? `<p class="small muted" style="margin-top:8px">Preview: this view runs on this device only. Rows marked sample are examples; anything you send through the site's forms appears here too.</p>` : ""}</div></section>
+      <p class="lead">Every website enquiry arrives here with the patient's details, main concern, preferred date and time, the page it came from and how they heard about the clinic. Enquiries also appear in the clinic dashboard, where the team can call back, book and follow up.</p>
+      <div class="btns"><a class="btn btn-em" href="./admin/">Open the full dashboard ${ic("arrow")}</a></div>
+      ${PREVIEW ? `<p class="small muted" style="margin-top:12px">Preview: this view and the dashboard read the enquiries saved in this browser, so open both on the same device. Rows marked sample are examples; anything you send through the site's forms appears here too.</p>` : ""}</div></section>
     <section class="band" style="padding-top:24px"><div class="wrap"><div id="fd"></div></div></section>`,
     mount() { drawFD(); }
   };
 }
 function drawFD() {
   const el = $("#fd"); if (!el) return;
-  const leads = store.get("leads", []), evs = store.get("events", []), wk = Date.now() - 7 * 864e5;
+  /* rows come from localStorage: skip anything malformed and never trust a field inside HTML or a URL */
+  const asList = v => Array.isArray(v) ? v.filter(x => x && typeof x === "object") : [];
+  const leads = asList(store.get("leads", [])), evs = asList(store.get("events", [])), wk = Date.now() - 7 * 864e5;
+  const okPhone = p => /^\d{10}$/.test(String(p ?? "")) ? String(p) : "";
   const wkLeads = leads.filter(l => l.ts > wk), taps = evs.filter(e => e.ts > wk && e.ev === "whatsapp_click").length, calls = evs.filter(e => e.ts > wk && e.ev === "call_click").length;
   const kp = `<div class="kpis"><div class="kpi"><b>${wkLeads.length}</b><span>Form enquiries, last 7 days</span></div><div class="kpi"><b>${leads.filter(l => l.status === "new").length}</b><span>Waiting for a reply</span></div><div class="kpi"><b>${leads.filter(l => l.status === "booked").length}</b><span>Booked a consultation</span></div><div class="kpi"><b>${taps}</b><span>WhatsApp taps, last 7 days</span></div><div class="kpi"><b>${calls}</b><span>Call taps, last 7 days</span></div></div>`;
   const tabs = `<div class="tabs" role="tablist">${[["leads", "Enquiries"], ["activity", "Taps and clicks"], ["report", "Monthly report"]].map(t => `<button role="tab" data-tab="${t[0]}" aria-selected="${fdTab === t[0]}">${t[1]}</button>`).join("")}</div>`;
   let body = "";
   if (fdTab === "leads") {
     const list = leads.filter(l => fdFilter === "all" || l.status === fdFilter).sort((a, b) => b.ts - a.ts);
-    const byInt = {}; leads.forEach(l => { const k = interestName(l.interest); byInt[k] = (byInt[k] || 0) + 1; });
+    const byInt = {}; leads.forEach(l => { const k = leadTopic(l); byInt[k] = (byInt[k] || 0) + 1; });
     const mx = Math.max(1, ...Object.values(byInt));
     const ph = p => fdShow ? `${p.slice(0, 5)} ${p.slice(5)}` : `${p.slice(0, 2)}XXX X${p.slice(-4)}`;
+    const em = e => fdShow ? e : String(e).replace(/^(.)[^@]*@/, "$1•••@");
+    const who = l => [l.age ? l.age + " yrs" : "", l.gender || "", l.email ? em(l.email) : ""].filter(Boolean).join(" · ");
     body = `<div style="display:flex;gap:10px;flex-wrap:wrap;justify-content:space-between;align-items:center;margin-bottom:14px">
       <div class="seg" role="group" aria-label="Status">${[["all", "All"], ["new", "New"], ["contacted", "Contacted"], ["booked", "Booked"]].map(s => `<button data-fs="${s[0]}" aria-pressed="${fdFilter === s[0]}">${s[1]}</button>`).join("")}</div>
       <div class="btns"><button class="btn btn-line btn-sm" data-act="mask">${fdShow ? "Hide numbers" : "Show numbers"}</button><button class="btn btn-line btn-sm" data-act="csv">${ic("copy")}Copy as CSV</button><button class="btn btn-line btn-sm" data-act="clear">Remove samples</button></div></div>
       ${list.length ? `<div class="scroll"><table class="t stack"><thead><tr><th>Patient</th><th>About</th><th>Came from</th><th>Heard via</th><th>Received</th><th>Status</th><th></th></tr></thead><tbody>${list.map(l => `<tr>
-        <td data-l="Patient"><b>${esc(l.name)}</b>${l.sample ? `<span class="tag">sample</span>` : ""}<br><span class="small muted nowrap">+91 ${ph(l.phone)}</span>${l.msg ? `<br><span class="small muted">“${esc(l.msg)}”</span>` : ""}</td>
-        <td data-l="About"><div>${esc(interestName(l.interest))}${l.pref ? `<br><span class="small muted">Requested: ${esc(l.pref)}</span>` : ""}</div></td>
-        <td data-l="Came from">${esc(pageName(l.page))}</td><td data-l="Heard via">${esc(l.heard || "Not given")}</td><td data-l="Received" class="nowrap">${ago(l.ts)}</td>
-        <td data-l="Status"><label class="sr" for="st-${l.id}">Status</label><select class="st s-${l.status}" id="st-${l.id}" data-id="${l.id}">${["new", "contacted", "booked", "not interested"].map(s => `<option value="${s}" ${l.status === s ? "selected" : ""}>${s[0].toUpperCase() + s.slice(1)}</option>`).join("")}</select></td>
-        <td data-l=""><div class="acts"><a class="btn btn-wa btn-sm" target="_blank" rel="noopener" href="https://wa.me/91${l.phone}?text=${encodeURIComponent(`Hello ${l.name.split(" ")[0]}, this is ${SITE.name}, replying to your enquiry about ${interestName(l.interest).toLowerCase()}. When would suit you for a call?`)}">${ic("chat")}Reply</a><a class="btn btn-line btn-sm" href="tel:+91${l.phone}" aria-label="Call">${ic("phone")}</a></div></td></tr>`).join("")}</tbody></table></div>` : `<div class="empty">No enquiries here yet. Send one from any treatment page and it will appear here straight away.</div>`}
-      <div class="two" style="margin-top:22px"><div class="card"><h3 style="margin-bottom:12px">Enquiries by treatment</h3><div class="bars">${Object.entries(byInt).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<div class="bar"><span>${esc(k)}</span><span class="tr"><i style="width:${v / mx * 100}%"></i></span><b>${v}</b></div>`).join("") || `<p class="muted">No data yet</p>`}</div></div>
+        <td data-l="Patient"><b>${esc(l.name)}</b>${l.sample ? `<span class="tag">sample</span>` : ""}<br><span class="small muted nowrap">${okPhone(l.phone) ? `+91 ${ph(okPhone(l.phone))}` : "No valid number"}</span>${who(l) ? `<br><span class="small muted">${esc(who(l))}</span>` : ""}${l.msg ? `<br><span class="small muted">“${esc(l.msg)}”</span>` : ""}</td>
+        <td data-l="About"><div>${esc(leadTopic(l))}${l.pref ? `<br><span class="small muted">Requested: ${esc(l.pref)}</span>` : ""}</div></td>
+        <td data-l="Came from">${esc(pageName(String(l.page ?? "")))}</td><td data-l="Heard via">${esc(l.heard || "Not given")}</td><td data-l="Received" class="nowrap">${ago(l.ts)}</td>
+        <td data-l="Status"><label class="sr" for="st-${esc(l.id)}">Status</label><select class="st s-${esc(String(l.status ?? "").replace(/\s+/g, "-"))}" id="st-${esc(l.id)}" data-id="${esc(l.id)}">${["new", "contacted", "booked", "not interested"].map(s => `<option value="${s}" ${l.status === s ? "selected" : ""}>${s[0].toUpperCase() + s.slice(1)}</option>`).join("")}</select></td>
+        <td data-l=""><div class="acts">${okPhone(l.phone) ? `<a class="btn btn-wa btn-sm" target="_blank" rel="noopener" href="https://wa.me/91${okPhone(l.phone)}?text=${encodeURIComponent(`Hello ${String(l.name ?? "").split(" ")[0]}, this is ${SITE.name}, replying to your enquiry about ${String(leadTopic(l)).toLowerCase()}. When would suit you for a call?`)}">${ic("chat")}Reply</a><a class="btn btn-line btn-sm" href="tel:+91${okPhone(l.phone)}" aria-label="Call">${ic("phone")}</a>` : ""}</div></td></tr>`).join("")}</tbody></table></div>` : `<div class="empty">No enquiries here yet. Send one from any treatment page and it will appear here straight away.</div>`}
+      <div class="two" style="margin-top:22px"><div class="card"><h3 style="margin-bottom:12px">Enquiries by concern</h3><div class="bars">${Object.entries(byInt).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<div class="bar"><span>${esc(k)}</span><span class="tr"><i style="width:${v / mx * 100}%"></i></span><b>${v}</b></div>`).join("") || `<p class="muted">No data yet</p>`}</div></div>
       <div class="card"><h3 style="margin-bottom:12px">How patients heard about the clinic</h3><div class="bars">${(() => { const h = {}; leads.forEach(l => { const k = l.heard || "Not given"; h[k] = (h[k] || 0) + 1; }); const m = Math.max(1, ...Object.values(h)); return Object.entries(h).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<div class="bar"><span>${esc(k)}</span><span class="tr"><i style="width:${v / m * 100}%"></i></span><b>${v}</b></div>`).join(""); })()}</div><p class="small muted" style="margin-top:10px">This answers the question every clinic asks: which channel actually brings patients.</p></div></div>`;
   } else if (fdTab === "activity") {
     const names = { whatsapp_click: "WhatsApp tap", call_click: "Call tap", directions_click: "Directions tap", generate_lead: "Form enquiry" };
     const byPage = {}; evs.filter(e => e.ev === "whatsapp_click").forEach(e => { const k = pageName(e.page); byPage[k] = (byPage[k] || 0) + 1; }); const mx = Math.max(1, ...Object.values(byPage));
     body = `<div class="two"><div class="card"><h3 style="margin-bottom:12px">WhatsApp taps by page</h3><div class="bars">${Object.entries(byPage).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<div class="bar"><span>${esc(k)}</span><span class="tr"><i style="width:${v / mx * 100}%"></i></span><b>${v}</b></div>`).join("") || `<p class="muted">No taps yet</p>`}</div><p class="small muted" style="margin-top:10px">Each WhatsApp button opens with the treatment already named, so the front desk knows the topic from the first message.</p></div>
-      <div class="card"><h3 style="margin-bottom:12px">Recent activity</h3><div class="scroll"><table class="t"><tbody>${evs.slice(0, 14).map(e => `<tr><td><b>${names[e.ev] || e.ev}</b>${e.sample ? `<span class="tag">sample</span>` : ""}<br><span class="small muted">${esc(pageName(e.page))}${e.pos ? ", " + esc(e.pos) : ""}</span></td><td class="nowrap small muted" style="text-align:right">${ago(e.ts)}</td></tr>`).join("")}</tbody></table></div></div></div>`;
+      <div class="card"><h3 style="margin-bottom:12px">Recent activity</h3><div class="scroll"><table class="t"><tbody>${evs.slice(0, 14).map(e => `<tr><td><b>${esc(names[e.ev] || e.ev)}</b>${e.sample ? `<span class="tag">sample</span>` : ""}<br><span class="small muted">${esc(pageName(String(e.page ?? "")))}${e.pos ? ", " + esc(e.pos) : ""}</span></td><td class="nowrap small muted" style="text-align:right">${ago(e.ts)}</td></tr>`).join("")}</tbody></table></div></div></div>`;
   } else {
     const rows = [["Times the clinic appeared in Google search", 4820, "Search Console"], ["Clicks from Google to the website", 312, "Search Console"], ["Calls from the Google listing", 96, "Business Profile"], ["Direction requests", 141, "Business Profile"], ["WhatsApp taps on the website", 88, "Website"], ["Form enquiries", 23, "Website"]];
     const q = [["dermatologist bibwewadi", 61], ["laser hair removal bibwewadi", 38], ["skin clinic near me", 33], ["dr prernaa", 27], ["mnrf acne scars pune", 14]];
@@ -2003,7 +2151,7 @@ function drawFD() {
 function notFound() { return { title: `Page not found · ${SITE.name}`, desc: "", html: `<section class="band"><div class="wrap" style="max-width:680px"><span class="rule"></span><h1>That page isn't here</h1><p class="lead" style="margin-top:14px">It may have moved. Try the treatments list, or ask the clinic.</p><div class="btns" style="margin-top:20px"><a class="btn btn-line" href="#treatments">All treatments</a><a class="btn btn-line" href="#">Home</a>${waBtn(waMsg(), "WhatsApp the clinic", "404")}</div></div></section>` }; }
 
 /* ================= router ================= */
-const ROUTES = { "": home, home, treatments: treatmentsIdx, concerns: concernsIdx, "dr-prernaa": doctor, clinic, fees, faq, contact, privacy: () => legal("privacy"), terms: () => legal("terms"), disclaimer: () => legal("disclaimer"), "front-desk": frontDesk };
+const ROUTES = { "": home, home, treatments: () => treatmentsIdx(), ...Object.fromEntries(TGROUPS.map(g => [g.route, () => treatmentsIdx(g)])), concerns: concernsIdx, "dr-prernaa": doctor, clinic, fees, faq, contact, book: bookPage, privacy: () => legal("privacy"), terms: () => legal("terms"), disclaimer: () => legal("disclaimer"), "front-desk": frontDesk };
 function resolve(h) {
   if (ROUTES[h]) return ROUTES[h]();
   if (TMAP[h]) return treatment(TMAP[h]);
@@ -2020,44 +2168,72 @@ function render() {
   $("#main").innerHTML = `<div class="view">${v.html}</div>`;
   document.title = v.title;
   const md = $('meta[name="description"]'); if (md) md.setAttribute("content", v.desc || "");
-  $$(".nav [data-nav]").forEach(a => a.classList.toggle("on", a.dataset.nav === v.nav));
+  $$(".nav [data-nav]").forEach(a => { const on = a.dataset.nav === v.nav; a.classList.toggle("on", on); on ? a.setAttribute("aria-current", (h || "home") === a.dataset.nav ? "page" : "true") : a.removeAttribute("aria-current"); });
   closeAll(); window.scrollTo(0, 0);
   if (v.mount) v.mount();
   mountReveal();
 }
 
 /* ================= consultation request events ================= */
+/* digits only; a pasted or autofilled "+91 98765 43210" / "098765 43210" becomes "9876543210", not "9198765432" */
+const normPhone = s => { const v = String(s ?? "").replace(/\D/g, ""); return v.length === 12 && v.startsWith("91") ? v.slice(2) : v.length === 11 && v.startsWith("0") ? v.slice(1) : v; };
 document.addEventListener("input", e => {
-  if (e.target.name === "phone") e.target.value = e.target.value.replace(/\D/g, "").slice(0, 10);
-  if (e.target.matches(".inp[aria-invalid=true]")) { e.target.removeAttribute("aria-invalid"); const er = document.getElementById(e.target.id + "-e"); if (er) er.textContent = ""; }
+  const t = e.target;
+  if (t.name === "phone") t.value = normPhone(t.value).slice(0, 10);
+  if (t.name === "age" && t.closest("form.bkf")) t.value = t.value.replace(/\D/g, "").slice(0, 3);
+  if (t.name === "gender" && t.form && t.form.matches("form.bkf")) { bkErr(t.form.dataset.bk, "gender", ""); return; }
+  if (t.matches(".inp[aria-invalid=true],form.bkf [name=consent][aria-invalid=true]")) { t.removeAttribute("aria-invalid"); const er = document.getElementById(t.id + "-e"); if (er) er.textContent = ""; }
 });
+/* single-line text from the form: no control characters, collapsed spaces */
+const clean1 = (s, n) => String(s ?? "").replace(/[\u0000-\u001F\u007F-\u009F<>]/g, " ").replace(/\s+/g, " ").trim().slice(0, n);
 document.addEventListener("submit", e => {
   const f = e.target.closest("form.bkf"); if (!f) return;
   e.preventDefault();
-  const id = f.dataset.bk, S = BK[id], d = Object.fromEntries(new FormData(f).entries()), errs = {};
-  d.name = (d.name || "").trim(); d.phone = (d.phone || "").replace(/\D/g, "");
-  if (d.name.length < 2) errs.name = "Please enter your name.";
-  if (!/^[6-9]\d{9}$/.test(d.phone)) errs.phone = "Please enter a 10-digit Indian mobile number.";
+  const id = f.dataset.bk, S = BK[id]; if (!S) return;
+  const d = Object.fromEntries(new FormData(f).entries()), errs = {};
+  const name = clean1(d.name, 60), phone = normPhone(d.phone), email = clean1(d.email, 100);
+  const ageS = String(d.age || "").trim(), age = /^\d{1,3}$/.test(ageS) ? +ageS : NaN;
+  const gender = GENDERS.includes(d.gender) ? d.gender : "", concern = SERVICES.includes(d.concern) ? d.concern : "";
+  const prefDate = String(d.prefDate || ""), prefTime = PREFERRED_TIMES.includes(d.prefTime) ? d.prefTime : "";
+  if (name.length < 2) errs.name = "Please enter the patient's name.";
+  if (!/^[6-9]\d{9}$/.test(phone)) errs.phone = "Please enter a 10-digit Indian mobile number.";
+  if (email && !EMAIL_RE.test(email)) errs.email = "Please enter a valid email address, or leave it blank.";
+  if (!(age >= 1 && age <= 110)) errs.age = "Please enter an age between 1 and 110.";
+  if (!gender) errs.gender = "Please choose a gender.";
+  if (!concern) errs.concern = "Please choose the concern closest to yours.";
+  const de = dateErr(prefDate); if (de) errs.date = de;
+  const te = prefTime ? (de ? "" : timeErr(prefDate, prefTime)) : "Please choose a preferred time."; if (te) errs.time = te;
   if (!f.querySelector("[name=consent]").checked) errs.consent = "Please tick the box so the clinic can contact you.";
-  ["name", "phone", "consent"].forEach(k => { const er = document.getElementById(`${id}-${k}-e`), inp = document.getElementById(`${id}-${k}`); if (er) er.textContent = errs[k] || ""; if (inp && k !== "consent") errs[k] ? inp.setAttribute("aria-invalid", "true") : inp.removeAttribute("aria-invalid"); });
-  const first = Object.keys(errs)[0]; if (first) { const el = document.getElementById(`${id}-${first}`); if (el) el.focus(); return; }
-  const when = S.slot ? slotTxt(S.day, S.slot.split("-").map(Number)) : "Any time in clinic hours";
-  const lead = { id: "APX-" + Date.now().toString(36).toUpperCase().slice(-5), ts: Date.now(), name: d.name.slice(0, 60), phone: d.phone, interest: d.interest || "", pref: when, heard: d.heard || "", msg: (d.msg || "").slice(0, 500), page: curPage(), status: "new", consentAt: new Date().toISOString(), consentText: "v1" };
+  BK_FIELDS.forEach(k => bkErr(id, k, errs[k]));
+  const first = BK_FIELDS.find(k => errs[k]);
+  if (first) { const el = first === "gender" ? f.querySelector("input[name=gender]") : document.getElementById(`${id}-${first}`); if (el) el.focus(); return; }
+  const pref = prefTxt(prefDate, prefTime);
+  /* legacy "interest" keeps the page's treatment or concern only when the patient kept the concern it suggested */
+  const interest = /^[ct]:/.test(S.preset) && SERVICE_FOR[S.preset] === concern ? S.preset : "";
+  const lead = {
+    id: "APX-" + Date.now().toString(36).toUpperCase().slice(-5) + Math.random().toString(36).slice(2, 6).toUpperCase(), ts: Date.now(), name, phone, email, age, gender, concern, prefDate, prefTime,
+    interest, pref, heard: HEARD.includes(d.heard) ? d.heard : "", msg: String(d.msg || "").replace(/\r\n?/g, "\n").replace(/[\u0000-\u0009\u000B-\u001F\u007F]/g, "").trim().slice(0, 500),
+    page: curPage(), status: "new", consentAt: new Date().toISOString(), consentText: "v2"
+  };
   store.set("leads", [lead, ...store.get("leads", [])]);
-  track("generate_lead", { t: lead.interest });
-  const topic = interestName(lead.interest);
-  S.done = `<div class="success" role="status" tabindex="-1"><span class="tick">${ic("check")}</span><h3>Request sent, ${esc(lead.name.split(" ")[0])}</h3>
-    <p style="margin:0">The clinic has your request for <b>${esc(when)}</b> about ${esc(topic.toLowerCase())}. The front desk will call or WhatsApp you on <span class="nowrap">+91 ${lead.phone.slice(0, 5)} ${lead.phone.slice(5)}</span> to confirm.</p>
-    <p class="small muted" style="margin:0">Reference ${lead.id}. This is a request, not a confirmed appointment.</p>
-    <div class="btns">${waBtn(`Hi, I just requested a consultation (${lead.id}) for ${when}, about ${topic.toLowerCase()}.`, "Also send on WhatsApp", "success")}${PREVIEW ? `<a class="btn btn-line" href="#front-desk">See it in the front desk view</a>` : ""}</div></div>`;
-  redraw(id); const s = document.querySelector(`#${id} .success`); if (s) s.focus({ preventScroll: true });
+  track("generate_lead", { t: lead.interest, concern });
+  S.done = `<div class="success" role="status" tabindex="-1"><span class="tick">${ic("check")}</span><h3>Request sent, ${esc(name.split(" ")[0])}</h3>
+    <p style="margin:0">The clinic has your request for <b>${esc(pref)}</b> about <b>${esc(concern)}</b>. The front desk will call or WhatsApp you on <span class="nowrap">+91 ${phone.slice(0, 5)} ${phone.slice(5)}</span> to confirm the time.</p>
+    <p class="small muted" style="margin:0">Reference ${esc(lead.id)}. This is a request, not a confirmed appointment.</p>
+    <div class="btns">${waBtn(`Hi, I just requested a consultation (${lead.id}) for ${pref}, about ${concern}.`, "Also send on WhatsApp", "success")}${PREVIEW ? `<a class="btn btn-line" href="#front-desk">See it in the front desk view</a>` : ""}</div></div>`;
+  redraw(id); const s = document.querySelector(`#${id} .success`); if (s) { s.focus({ preventScroll: true }); const r = s.getBoundingClientRect(); if (r.top < 80 || r.bottom > innerHeight) s.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "center" }); }
 });
 
 /* ================= global search ================= */
 const IDX = [
   ...TREATMENTS.map(t => ({ k: "Treatments", ti: t.name, sub: t.short, h: t.slug, txt: (t.name + " " + t.aka + " " + t.short).toLowerCase() })),
   ...CONCERNS.map(c => ({ k: "Concerns", ti: c.name, sub: c.short, h: "concern-" + c.slug, txt: (c.name + " " + c.short + " " + c.subs.map(s => s[0]).join(" ")).toLowerCase() })),
-  ...[["Dr Prernaa Suryataley", "Qualifications and approach", "dr-prernaa"], ["Contact and timings", "Address, phone, WhatsApp, hours", "contact"], ["Fees", "Consultation fee and course lengths", "fees"], ["The clinic", "Rooms, equipment and directions", "clinic"], ["Questions", "Answers to common questions", "faq"]].map(p => ({ k: "Pages", ti: p[0], sub: p[1], h: p[2], txt: (p[0] + " " + p[1]).toLowerCase() })),
+  ...[["Book a consultation", "Choose a preferred date and time; the clinic confirms by call or WhatsApp", "book", "appointment booking request enquiry visit"],
+    ["Dr Prernaa Suryataley", "About the dermatologist: qualifications and approach", "dr-prernaa", "doctor dermatologist mbbs md dnb"],
+    ...TGROUPS.map(g => [g.name, g.lead.split(". ")[0].replace(/\.$/, ""), g.route, g.slugs.map(s => TMAP[s] ? TMAP[s].name : "").join(" ")]),
+    ["All treatments", "Filter and compare every treatment side by side", "treatments", "compare sessions downtime"],
+    ["Skin and hair concerns", "Start with what you see: causes and the treatments that may help", "concerns", ""],
+    ["Contact and timings", "Address, phone, WhatsApp, hours", "contact", ""], ["Fees", "Consultation fee and course lengths", "fees", ""], ["The clinic", "Rooms, equipment and directions", "clinic", ""], ["Questions", "Answers to common questions", "faq", ""]].map(p => ({ k: "Pages", ti: p[0], sub: p[1], h: p[2], txt: (p[0] + " " + p[1] + " " + p[3]).toLowerCase() })),
   ...FAQS.map(q => ({ k: "Questions", ti: q[1], sub: q[2].slice(0, 90) + "…", h: "faq", txt: (q[1] + " " + q[2]).toLowerCase() }))
 ];
 let sSel = 0;
@@ -2100,11 +2276,7 @@ document.addEventListener("click", e => {
   if (a.matches("[data-mega]")) { const m = $("#mega"), o = !m.classList.contains("open"); m.classList.toggle("open", o); a.setAttribute("aria-expanded", o); return; }
   if (!a.closest("#mega")) $("#mega").classList.remove("open");
   if (a.dataset.book !== undefined) { closeAll(); openBook(a.dataset.book); track("book_open", {}); return; }
-  if (a.dataset.bkday) { const [id, ms] = a.dataset.bkday.split("|"); BK[id].day = +ms; BK[id].slot = null; redraw(id); const s = document.querySelector(`#${id} .slot`); if (s) s.focus({ preventScroll: true }); return; }
-  if (a.dataset.bkslot) { const [id, sl] = a.dataset.bkslot.split("|"); BK[id].slot = sl; redraw(id); const n = document.querySelector(`#${id} [data-bknext]`); if (n) n.focus({ preventScroll: true }); return; }
-  if (a.dataset.bknext) { BK[a.dataset.bknext].step = 2; redraw(a.dataset.bknext); const n = document.getElementById(a.dataset.bknext + "-name"); if (n) n.focus({ preventScroll: true }); return; }
-  if (a.dataset.bkskip) { const S = BK[a.dataset.bkskip]; S.day = null; S.slot = null; S.step = 2; redraw(a.dataset.bkskip); return; }
-  if (a.dataset.bkback) { BK[a.dataset.bkback].step = 1; redraw(a.dataset.bkback); return; }
+  if (a.dataset.bkq) { const [id, v] = a.dataset.bkq.split("|"), inp = document.getElementById(id + "-date"); if (inp) { inp.value = v; inp.dispatchEvent(new Event("input", { bubbles: true })); inp.dispatchEvent(new Event("change", { bubbles: true })); } return; }
   if (a.matches("[data-open-search]")) { openSearch(); return; }
   if (a.matches("[data-drawer]")) { $("#drawer").classList.add("open"); return; }
   if (a.matches("[data-close]")) { closeAll(); return; }
@@ -2117,11 +2289,21 @@ document.addEventListener("click", e => {
   if (a.dataset.fs && a.closest("#fd")) { fdFilter = a.dataset.fs; drawFD(); return; }
   if (a.dataset.act === "mask") { fdShow = !fdShow; drawFD(); return; }
   if (a.dataset.act === "clear") { store.set("leads", store.get("leads", []).filter(l => !l.sample)); store.set("events", store.get("events", []).filter(l => !l.sample)); drawFD(); toast("Sample rows removed"); return; }
-  if (a.dataset.act === "csv") { const L = store.get("leads", []); const rows = [["Reference", "Received", "Name", "Mobile", "About", "Requested time", "Heard via", "Page", "Status", "Message"], ...L.map(l => [l.id, new Date(l.ts).toLocaleString("en-IN"), l.name, "+91" + l.phone, interestName(l.interest), l.pref, l.heard, pageName(l.page), l.status, l.msg])]; copyText(rows.map(r => r.map(c => `"${String(c ?? "").replace(/"/g, '""')}"`).join(",")).join("\n")); return; }
+  if (a.dataset.act === "csv") { const L = store.get("leads", []); const rows = [["Reference", "Received", "Name", "Mobile", "Email", "Age", "Gender", "Concern", "Preferred date", "Preferred time", "Requested", "Heard via", "Page", "Status", "Message"], ...L.map(l => [l.id, new Date(l.ts).toLocaleString("en-IN"), l.name, "+91" + l.phone, l.email, l.age, l.gender, leadTopic(l), l.prefDate, l.prefTime, l.pref, l.heard, pageName(l.page), l.status, l.msg])]; /* cells starting with = + - @ tab or CR would run as spreadsheet formulas: prefix ' */
+    const cell = c => { const s = String(c ?? ""); return `"${(/^[=+\-@\t\r]/.test(s) ? "'" + s : s).replace(/"/g, '""')}"`; };
+    copyText(rows.map(r => r.map(cell).join(",")).join("\n")); return; }
   if (a.closest("#sres") && a.tagName === "A" && a.getAttribute("href").startsWith("#")) closeAll();
   if (a.closest("#drawer") && a.tagName === "A") $("#drawer").classList.remove("open");
 });
 document.addEventListener("change", e => {
+  const bf = e.target.form && e.target.form.matches("form.bkf") ? e.target.form : null;
+  if (bf && e.target.name === "gender") bkErr(bf.dataset.bk, "gender", "");
+  /* live date and time checks: Sundays, past dates and windows that have passed today */
+  if (bf && (e.target.name === "prefDate" || e.target.name === "prefTime")) {
+    const id = bf.dataset.bk, dv = bf.elements.prefDate.value, tv = bf.elements.prefTime.value, de = dv ? dateErr(dv) : "";
+    if (e.target.name === "prefDate") { bkErr(id, "date", de); syncQuick(bf, dv); }
+    if (dv && tv && !de) bkErr(id, "time", timeErr(dv, tv));
+  }
   if (e.target.matches("select.st")) { const L = store.get("leads", []); const l = L.find(x => x.id === e.target.dataset.id); if (l) { l.status = e.target.value; store.set("leads", L); drawFD(); toast("Status updated"); } }
   if (e.target.dataset.chk) { const c = store.get("checks", {}); c[e.target.dataset.chk] = e.target.checked; store.set("checks", c); }
 });
@@ -2141,17 +2323,19 @@ addEventListener("scroll", () => $(".hdr").classList.toggle("scrolled", scrollY 
 document.addEventListener("pointermove", e => { const c = e.target.closest && e.target.closest(".tcard"); if (!c) return; const r = c.getBoundingClientRect(); c.style.setProperty("--mx", (e.clientX - r.left) + "px"); c.style.setProperty("--my", (e.clientY - r.top) + "px"); }, { passive: true });
 
 /* header, drawer and footer built from the same data */
-$("#mega").innerHTML = `<div class="wrap">${CONCERNS.map(c => `<div><h4>${ic(c.icon)}<a href="#concern-${c.slug}">${esc(c.nav)}</a></h4><ul>${c.treatments.map(s => TMAP[s]).filter(Boolean).map(t => `<li><a href="#${t.slug}">${esc(tName(t))}</a></li>`).join("")}</ul></div>`).join("")}<div class="all"><a class="btn btn-line btn-sm" href="#treatments">All treatments</a><a class="btn btn-line btn-sm" href="#concerns">All concerns</a><a class="btn btn-line btn-sm" href="#fees">Fees and course lengths</a>${bookBtn("", "btn btn-em btn-sm")}</div></div>`;
-$("#drawerLinks").innerHTML = `<a href="#">Home</a><details><summary>Concerns <span>+</span></summary>${CONCERNS.map(c => `<a href="#concern-${c.slug}">${esc(c.name)}</a>`).join("")}</details><details><summary>Treatments <span>+</span></summary><a href="#treatments"><b>All treatments</b></a>${TREATMENTS.map(t => `<a href="#${t.slug}">${esc(t.name)}</a>`).join("")}</details><a href="#dr-prernaa">Dr Prernaa</a><a href="#clinic">The clinic</a><a href="#fees">Fees</a><a href="#faq">Questions</a><a href="#contact">Contact and timings</a>
-  <div class="btns" style="margin-top:18px;flex-direction:column;align-items:stretch">${bookBtn("")}${waBtn(waMsg(), "WhatsApp the clinic", "drawer")}${callBtn("btn btn-line", "drawer")}</div>`;
+/* the desktop mega menu was replaced by the Skin / Hair / Cosmetic links; #mega stays empty so nothing hidden is focusable */
+$("#drawerLinks").innerHTML = `<a href="#">Home</a><a href="#dr-prernaa">About the dermatologist</a>${TGROUPS.map(g => `<a href="#${g.route}">${esc(g.name)}</a>`).join("")}<a href="#book">Book a consultation</a><a href="#contact">Contact and timings</a>
+  <details><summary>Concerns <span>+</span></summary>${CONCERNS.map(c => `<a href="#concern-${c.slug}">${esc(c.name)}</a>`).join("")}</details><details><summary>All treatments <span>+</span></summary><a href="#treatments"><b>Compare all treatments</b></a>${TREATMENTS.map(t => `<a href="#${t.slug}">${esc(t.name)}</a>`).join("")}</details><a class="d2" href="#clinic">The clinic</a><a class="d2" href="#fees">Fees</a><a class="d2" href="#faq">Questions</a>
+  <div class="btns" style="margin-top:18px;flex-direction:column;align-items:stretch">${bookBtn("")}${waBtn(waMsg(), "WhatsApp the clinic", "drawer")}${callBtn("btn btn-line", "drawer")}</div>
+  <a class="dlogin" href="./admin/">Clinic login</a>`;
 $("#ftrTop").innerHTML = `<h2>Ready for a consultation?</h2><div class="btns">${bookBtn("", "btn btn-gold")}${waBtn(waMsg(), "WhatsApp", "footer", "btn btn-lineL")}</div>`;
 $("#ftrCols").innerHTML = `<div><h4>Concerns</h4><ul>${CONCERNS.map(c => `<li><a href="#concern-${c.slug}">${esc(c.nav)}</a></li>`).join("")}</ul></div>
-  <div><h4>Popular treatments</h4><ul>${TREATMENTS.filter(t => t.featured).map(t => `<li><a href="#${t.slug}">${esc(tName(t))}</a></li>`).join("")}<li><a href="#treatments">All ${TREATMENTS.length} treatments</a></li></ul></div>
-  <div><h4>Clinic</h4><ul><li><a href="#dr-prernaa">Dr Prernaa</a></li><li><a href="#clinic">The clinic</a></li><li><a href="#fees">Fees</a></li><li><a href="#faq">Questions</a></li><li><a href="#contact">Contact</a></li><li><a href="${SITE.insta}" target="_blank" rel="noopener">Instagram</a></li></ul></div>`;
+  <div><h4>Treatments</h4><ul>${TGROUPS.map(g => `<li><a href="#${g.route}">${esc(g.name)}</a></li>`).join("")}${TREATMENTS.filter(t => t.featured).map(t => `<li><a href="#${t.slug}">${esc(tName(t))}</a></li>`).join("")}<li><a href="#treatments">All ${TREATMENTS.length} treatments</a></li></ul></div>
+  <div><h4>Clinic</h4><ul><li><a href="#dr-prernaa">About the dermatologist</a></li><li><a href="#book">Book a consultation</a></li><li><a href="#clinic">The clinic</a></li><li><a href="#fees">Fees</a></li><li><a href="#faq">Questions</a></li><li><a href="#contact">Contact</a></li><li><a href="${SITE.insta}" target="_blank" rel="noopener">Instagram</a></li></ul></div>`;
 $("#ftrInfo").innerHTML = `${addrHTML().replace("<b>", "<b style='color:var(--onEm)'>")}<p style="margin-top:12px">Mon to Fri 12 PM to 9 PM<br>Sat 11 AM to 9 PM, Sun closed</p><p><a href="tel:${SITE.phone}" data-call="footer" class="nowrap">${SITE.phoneDisp}</a></p>`;
 $("#reg").innerHTML = `<div><b>${SITE.doctor}</b>, ${SITE.degrees}, ${SITE.role}. Registered with the ${SITE.council}. ${regLine()}</div>
   <div>Information on this website is general education and not a substitute for a consultation. <a href="#disclaimer">Medical disclaimer</a> · <a href="#privacy">Privacy</a> · <a href="#terms">Terms</a></div>
-  <div>© 2026 ${SITE.name}, Bibwewadi, Pune. <a href="#front-desk">Front desk</a></div>`;
+  <div>© 2026 ${SITE.name}, Bibwewadi, Pune. <a href="#front-desk">Front desk</a> · <a class="dlogin" href="./admin/">Clinic login</a></div>`;
 $("#abar").innerHTML = `${waBtn(waMsg(), "WhatsApp", "bar", "wa")}<a href="tel:${SITE.phone}" data-call="bar">${ic("phone")}Call</a><button class="bk" data-book="">${ic("cal")}Book</button>`;
 $("#hdrCta").innerHTML = `<a class="iconbtn hdrWa" href="${wa(waMsg())}" target="_blank" rel="noopener" data-wa="header" aria-label="WhatsApp the clinic">${ic("chat")}</a>${bookBtn("", "btn btn-em btn-sm hdrBook", "Book a consultation")}`;
 if (!PREVIEW) $("#ribbon").remove();
