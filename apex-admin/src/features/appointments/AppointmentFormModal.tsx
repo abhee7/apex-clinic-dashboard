@@ -1,203 +1,152 @@
-import { useEffect, useId, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { CalendarCheck, CalendarClock, CalendarPlus, IndianRupee, Search, Sparkles } from "lucide-react";
+import { AlertCircle, CalendarCheck, CalendarClock, CalendarPlus, IndianRupee, Package, Search, Sparkles } from "lucide-react";
+import type { AppointmentType, Gender, LeadRow } from "@/data/db";
 import {
-  APPOINTMENT_DURATION,
-  APPOINTMENT_STATUSES,
-  APPOINTMENT_TYPES,
-  SERVICES,
-  type Appointment,
-  type AppointmentStatus,
-  type AppointmentType,
-  type DB,
-  type NewAppointment,
-  type Service,
-} from "@/types";
-import { useData } from "@/data/store";
-import {
-  clinicHoursError,
-  clinicHoursFor,
-  findConflictIn,
-  isActiveAppointment,
-  isValidPhone,
-  leadById,
-  normalizePhone,
-  patientById,
-} from "@/data/selectors";
-import { Button, Field, Input, Modal, Select, Textarea, useToast } from "@/components/ui";
-import { TONE_CLASSES } from "@/lib/status";
+  isDuplicatePhone,
+  PENDING_LEAD_STATUSES,
+  scheduleErrorField,
+  useActivePatientPackages,
+  useClinicSettings,
+  useConfirmRequest,
+  useCreateAppointment,
+  useCreatePatient,
+  useDermatologists,
+  usePatientHasVisits,
+  usePatientLite,
+  usePatientsByPhone,
+  useRescheduleAppointment,
+  useServices,
+  useUpdateAppointment,
+  type AppointmentFull,
+  type PatientLite,
+} from "@/data/api/appointments";
+import { useConvertLead, useLead } from "@/data/api/leads";
+import { toE164 } from "@/data/api/common";
+import { Button, Field, Input, Modal, Segmented, Select, Textarea, useToast } from "@/components/ui";
+import { errorMessage } from "@/lib/supabase";
+import { isValidISODate } from "@/lib/dates";
 import { cn, formatINR, formatTime12, formatWeekday } from "@/lib/utils";
-import { PatientCombobox, SelectedPatientChip, type PersonPick } from "./PatientPicker";
+import { PatientCombobox, SelectedPatientChip } from "./PatientPicker";
+import { SlotPicker } from "./SlotPicker";
+import { DuplicatePatientDialog } from "./DuplicatePatientDialog";
+import { useNotifyPatient } from "./bits";
 import {
-  DURATION_OPTIONS,
-  daySlots,
+  addMinutesISO,
+  APPOINTMENT_TYPE_LABEL,
+  APPOINTMENT_TYPES,
+  doctorName,
+  formatDuration,
   formatTimeRange,
-  isPastSlot,
-  nextOpenDate,
-  suggestedFee,
-  type SlotInfo,
+  istDate,
+  istISO,
+  istParts,
+  istTime,
+  istToday,
+  minutesBetween,
+  toneFor,
 } from "./schedule";
-import { addDaysISO, isValidISODate, todayISO, MONTHS_SHORT, WEEKDAYS_SHORT } from "@/lib/dates";
+import { timeToMinutes } from "@/lib/dates";
 
 /* =====================================================================
-   SHARED COMPONENT CONTRACT (owned by the Appointments developer).
-   Used by: Appointments calendar, Leads detail panel, Patients profile,
-   Overview quick actions. Keep this props interface stable.
+   Booking / reschedule modal (owned by Appointments). Other modules
+   should open it through the deep link /appointments?new=1[&patientId=
+   &leadId=&date=] rather than importing it.
+   Staff-created bookings are saved as `confirmed`. A lead's pending
+   request is confirmed through rpc confirm_appointment_request.
    ===================================================================== */
+
+export interface BookingInitial {
+  patientId?: string | null;
+  leadId?: string | null;
+  date?: string | null;
+  time?: string | null;
+  dermatologistId?: string | null;
+  serviceId?: string | null;
+  type?: AppointmentType | null;
+}
+
 export interface AppointmentFormModalProps {
   open: boolean;
   onClose: () => void;
-  /** Edit/reschedule mode when provided */
-  appointment?: Appointment;
-  /** Prefill for create mode, e.g. { leadId, patientName, phone, treatment } or { patientId } or { date, time, dermatologistId } */
-  initial?: Partial<NewAppointment>;
-  onSaved?: (a: Appointment) => void;
+  /** Reschedule / edit mode when provided */
+  appointment?: AppointmentFull | null;
+  initial?: BookingInitial;
+  onSaved?: (r: { id: string; startsAt: string }) => void;
 }
 
-/* ------------------------------------------------------------- schema */
+const DURATIONS = [10, 15, 20, 30, 45, 60, 90, 120];
+const GENDERS: { value: Gender; label: string }[] = [
+  { value: "female", label: "Female" },
+  { value: "male", label: "Male" },
+  { value: "other", label: "Other" },
+];
 
 const schema = z.object({
-  patientId: z.string().optional(),
-  leadId: z.string().optional(),
-  patientName: z.string().trim().min(2, "Select a patient or add a walk-in"),
-  phone: z
-    .string()
-    .trim()
-    .refine((v) => isValidPhone(normalizePhone(v)), "Enter a valid 10-digit mobile number"),
-  type: z.enum(APPOINTMENT_TYPES),
-  treatment: z.enum(SERVICES),
+  type: z.enum(APPOINTMENT_TYPES as [AppointmentType, ...AppointmentType[]]),
+  serviceId: z.string(),
   dermatologistId: z.string().min(1, "Choose a dermatologist"),
   date: z.string().refine(isValidISODate, "Choose a date"),
   time: z.string().min(1, "Pick a time slot"),
-  duration: z.number({ invalid_type_error: "Choose a duration" }).int().min(15).max(240),
-  fee: z
-    .number({ invalid_type_error: "Enter the fee in rupees" })
-    .int("Whole rupees only")
-    .min(0, "Fee can't be negative")
-    .max(500000, "That looks too high"),
-  status: z.enum(APPOINTMENT_STATUSES),
-  notes: z.string().max(500, "Keep notes under 500 characters").optional(),
+  duration: z.number({ invalid_type_error: "Choose a duration" }).int().min(5).max(480),
+  fee: z.number({ invalid_type_error: "Enter the fee in rupees" }).min(0, "Fee can't be negative").max(500000, "That looks too high"),
+  notes: z.string().max(2000, "Keep notes under 2000 characters"),
+  packageId: z.string(),
+  newName: z.string(),
+  newPhone: z.string(),
+  newGender: z.string(),
+  newAge: z.string(),
 });
 type FormValues = z.infer<typeof schema>;
-type PatientMode = "search" | "selected" | "new";
-type Touched = { type: boolean; treatment: boolean; duration: boolean; fee: boolean };
+
+type Who = { kind: "search" } | { kind: "patient"; patient: PatientLite } | { kind: "lead"; lead: LeadRow } | { kind: "new" };
 
 const EMPTY: FormValues = {
-  patientId: undefined,
-  leadId: undefined,
-  patientName: "",
-  phone: "",
-  type: "First Consultation",
-  treatment: "General Skin Consultation",
+  type: "first_consultation",
+  serviceId: "",
   dermatologistId: "",
-  date: todayISO(),
+  date: istToday(),
   time: "",
   duration: 30,
-  fee: 500,
-  status: "Scheduled",
+  fee: 0,
   notes: "",
+  packageId: "",
+  newName: "",
+  newPhone: "",
+  newGender: "",
+  newAge: "",
 };
 
-function hasCompletedVisit(db: DB, patientId: string | undefined): boolean {
-  return Boolean(patientId) && db.appointments.some((a) => a.patientId === patientId && a.status === "Completed");
-}
-
-function buildDefaults(
-  db: DB,
-  appointment: Appointment | undefined,
-  initial: Partial<NewAppointment> | undefined,
-): { values: FormValues; mode: PatientMode; touched: Touched } {
-  if (appointment) {
-    return {
-      values: {
-        patientId: appointment.patientId,
-        leadId: appointment.leadId,
-        patientName: appointment.patientName,
-        phone: appointment.phone,
-        type: appointment.type,
-        treatment: appointment.treatment,
-        dermatologistId: appointment.dermatologistId,
-        date: appointment.date,
-        time: appointment.time,
-        duration: appointment.duration,
-        fee: appointment.fee,
-        status: appointment.status,
-        notes: appointment.notes ?? "",
-      },
-      mode: "selected",
-      touched: { type: true, treatment: true, duration: true, fee: true },
-    };
-  }
-  const init = initial ?? {};
-  const lead = leadById(db, init.leadId);
-  const patient = patientById(db, init.patientId) ?? patientById(db, lead?.patientId);
-  const patientName = init.patientName ?? patient?.name ?? lead?.name ?? "";
-  const phone = init.phone ?? patient?.phone ?? lead?.phone ?? "";
-  const treatment: Service = init.treatment ?? lead?.concern ?? patient?.concern ?? "General Skin Consultation";
-  const type: AppointmentType =
-    init.type ?? (patient && !lead && hasCompletedVisit(db, patient.id) ? "Follow-up Consultation" : "First Consultation");
-  const preferred = lead?.preferredDate;
-  const preferredOk = preferred && isValidISODate(preferred) && preferred >= todayISO() && clinicHoursFor(preferred);
-  const date = init.date ?? (preferredOk ? preferred : nextOpenDate());
-  const status: AppointmentStatus = init.status === "Confirmed" ? "Confirmed" : "Scheduled";
-  const selected = Boolean(init.patientId || init.leadId || patient || lead || (patientName && phone));
-  return {
-    values: {
-      patientId: patient?.id ?? init.patientId,
-      leadId: lead?.id ?? init.leadId ?? patient?.leadId,
-      patientName,
-      phone,
-      type,
-      treatment,
-      dermatologistId: init.dermatologistId ?? db.dermatologists[0]?.id ?? "",
-      date,
-      time: init.time ?? "",
-      duration: init.duration ?? APPOINTMENT_DURATION[type],
-      fee: init.fee ?? suggestedFee(type, treatment, db.settings.consultationFee),
-      status,
-      notes: init.notes ?? "",
-    },
-    mode: selected ? "selected" : "search",
-    touched: { type: Boolean(init.type), treatment: Boolean(init.treatment), duration: init.duration != null, fee: init.fee != null },
-  };
-}
-
-/* ------------------------------------------------------- availability */
-
-type Availability = { tone: "ok" | "idle" | "error"; label: string; field?: "date" | "time" | "dermatologistId" };
-
-function availabilityOf(v: FormValues, db: DB, original: Appointment | undefined): Availability {
-  if (!v.date || !isValidISODate(v.date)) return { tone: "idle", label: "Choose a date", field: "date" };
-  if (!clinicHoursFor(v.date)) return { tone: "error", label: "The clinic is closed on Sundays", field: "date" };
-  if (!v.dermatologistId) return { tone: "idle", label: "Choose a dermatologist", field: "dermatologistId" };
-  if (!v.time) return { tone: "idle", label: "Pick a time slot to check availability", field: "time" };
-  const duration = Number.isFinite(v.duration) ? v.duration : 30;
-  const unchanged = original && original.date === v.date && original.time === v.time;
-  // a cancelled / no-show visit doesn't hold its slot (same rule as the store), so editing its notes or fee
-  // must not be blocked by a booking that has since taken the slot
-  if (original && unchanged && !isActiveAppointment(v.status)) return { tone: "ok", label: `Slot not held (${v.status.toLowerCase()})` };
-  if (!unchanged && isPastSlot(v.date, v.time)) return { tone: "error", label: "This time has already passed", field: "time" };
-  const hoursErr = clinicHoursError(v.date, v.time, duration);
-  if (hoursErr) return { tone: "error", label: hoursErr, field: "time" };
-  const c = findConflictIn(db.appointments, v.date, v.time, duration, v.dermatologistId, original?.id);
-  if (c) return { tone: "error", label: `Overlaps ${c.patientName} at ${formatTime12(c.time)}`, field: "time" };
-  return { tone: "ok", label: "Slot available" };
-}
-
-/* ============================================================== modal */
+const isPending = (l: LeadRow | null | undefined) => !!l && (PENDING_LEAD_STATUSES as readonly string[]).includes(l.status);
 
 export function AppointmentFormModal({ open, onClose, appointment, initial, onSaved }: AppointmentFormModalProps) {
-  const api = useData();
-  const { db } = api;
   const toast = useToast();
   const formId = useId();
-  const isEdit = Boolean(appointment);
-  const [mode, setMode] = useState<PatientMode>("search");
-  const [touched, setTouched] = useState<Touched>({ type: false, treatment: false, duration: false, fee: false });
-  const dbRef = useRef(db);
-  dbRef.current = db;
+  const isEdit = !!appointment;
+  const notifier = useNotifyPatient();
+
+  const derms = useDermatologists();
+  const services = useServices();
+  const settings = useClinicSettings();
+  const defaultFee = Number(settings.data?.default_consultation_fee ?? 0);
+
+  const prePatient = usePatientLite(open && !isEdit ? initial?.patientId : null);
+  const preLead = useLead(open && !isEdit ? initial?.leadId : null);
+
+  const [who, setWho] = useState<Who>({ kind: "search" });
+  const [lead, setLead] = useState<LeadRow | null>(null);
+  const [touched, setTouched] = useState({ type: false, duration: false, fee: false });
+  const [dup, setDup] = useState<{ phone: string; name: string; values: FormValues } | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  const createAppt = useCreateAppointment();
+  const updateAppt = useUpdateAppointment();
+  const reschedule = useRescheduleAppointment();
+  const confirmReq = useConfirmRequest();
+  const convert = useConvertLead();
+  const createPatient = useCreatePatient();
 
   const {
     register,
@@ -207,497 +156,657 @@ export function AppointmentFormModal({ open, onClose, appointment, initial, onSa
     watch,
     setError,
     clearErrors,
-    formState: { errors, isSubmitting },
+    formState: { errors },
   } = useForm<FormValues>({ resolver: zodResolver(schema), defaultValues: EMPTY });
 
-  // Reset whenever the modal opens (or opens for a different record / prefill).
+  /* ---------------------------------------------------------- prefill */
   const openKey = open ? `${appointment?.id ?? "new"}|${JSON.stringify(initial ?? {})}` : "";
+  const initFor = useRef("");
   useEffect(() => {
-    if (!openKey) return;
-    const d = buildDefaults(dbRef.current, appointment, initial);
-    reset(d.values);
-    setMode(d.mode);
-    setTouched(d.touched);
+    if (!openKey) {
+      initFor.current = "";
+      return;
+    }
+    if (initFor.current === openKey) return;
+    // wait for prefill records
+    if (!isEdit && ((initial?.patientId && prePatient.isLoading) || (initial?.leadId && preLead.isLoading))) return;
+    if (derms.isLoading || services.isLoading || settings.isLoading) return;
+    initFor.current = openKey;
+    setDup(null);
+    if (appointment) {
+      reset({
+        ...EMPTY,
+        type: appointment.type,
+        serviceId: appointment.service_id ?? "",
+        dermatologistId: appointment.dermatologist_id ?? "",
+        date: istDate(appointment.starts_at),
+        time: istTime(appointment.starts_at),
+        duration: minutesBetween(appointment.starts_at, appointment.ends_at),
+        fee: Number(appointment.fee ?? 0),
+        notes: appointment.notes ?? "",
+        packageId: appointment.patient_package_id ?? "",
+      });
+      setTouched({ type: true, duration: true, fee: true });
+      setWho({ kind: "search" });
+      setLead(null);
+      return;
+    }
+    const l = preLead.data ?? null;
+    const p = prePatient.data ?? null;
+    const today = istToday();
+    const serviceId = initial?.serviceId ?? l?.service_id ?? "";
+    const svc = (services.data ?? []).find((s) => s.id === serviceId);
+    const type: AppointmentType = initial?.type ?? "first_consultation";
+    const date = initial?.date && isValidISODate(initial.date) ? initial.date : l?.preferred_date && l.preferred_date >= today ? l.preferred_date : today;
+    reset({
+      ...EMPTY,
+      type,
+      serviceId,
+      dermatologistId: initial?.dermatologistId ?? derms.data[0]?.id ?? "",
+      date,
+      time: initial?.time ?? "",
+      duration: svc?.default_duration_min ?? 30,
+      fee: type === "first_consultation" ? defaultFee : Number(svc?.default_price ?? defaultFee),
+      notes: l?.concern ? `Concern: ${l.concern}` : "",
+    });
+    setTouched({ type: !!initial?.type, duration: false, fee: false });
+    setLead(l);
+    if (p) setWho({ kind: "patient", patient: p });
+    else if (l?.patient_id) setWho({ kind: "search" });
+    else if (l) setWho({ kind: "lead", lead: l });
+    else setWho({ kind: "search" });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [openKey]);
+  }, [openKey, prePatient.isLoading, preLead.isLoading, derms.isLoading, services.isLoading, settings.isLoading]);
+
+  // A lead already linked to a patient: load that patient.
+  const linkedPatient = usePatientLite(open && !isEdit && lead?.patient_id && who.kind === "search" ? lead.patient_id : null);
+  useEffect(() => {
+    if (linkedPatient.data && who.kind === "search") setWho({ kind: "patient", patient: linkedPatient.data });
+  }, [linkedPatient.data, who.kind]);
 
   const v = watch();
-  const settingsFee = db.settings.consultationFee;
-  const autoFee = suggestedFee(v.type, v.treatment, settingsFee);
-  const availability = availabilityOf(v, db, appointment);
-  const derm = db.dermatologists.find((d) => d.id === v.dermatologistId);
+  const patientId = isEdit ? appointment?.patient_id ?? null : who.kind === "patient" ? who.patient.id : null;
+  const hasVisits = usePatientHasVisits(!isEdit ? patientId : null);
+  const packages = useActivePatientPackages(patientId);
+  const service = (services.data ?? []).find((s) => s.id === v.serviceId);
+  const activeServices = (services.data ?? []).filter((s) => s.is_active || s.id === v.serviceId);
+  const suggestedFee = v.type === "first_consultation" ? defaultFee : Number(service?.default_price ?? defaultFee);
+  const usablePackages = (packages.data ?? []).filter(
+    (p) => p.sessions_used < p.sessions_total && (!p.expires_on || p.expires_on >= istToday()) && (!v.serviceId || !p.package?.service_id || p.package.service_id === v.serviceId),
+  );
+  const scheduleLocked = isEdit && appointment && appointment.status !== "requested" && appointment.status !== "confirmed";
 
-  const applyAuto = (type: AppointmentType, treatment: Service, t: Touched = touched) => {
-    if (!t.duration) setValue("duration", APPOINTMENT_DURATION[type], { shouldDirty: true });
-    if (!t.fee) setValue("fee", suggestedFee(type, treatment, settingsFee), { shouldDirty: true });
+  // first consultation vs follow-up once we know the patient's history
+  useEffect(() => {
+    if (isEdit || touched.type || hasVisits.data === undefined) return;
+    const t: AppointmentType = hasVisits.data ? "follow_up" : "first_consultation";
+    if (t !== v.type) {
+      setValue("type", t);
+      if (!touched.fee) setValue("fee", t === "first_consultation" ? defaultFee : Number(service?.default_price ?? defaultFee));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasVisits.data]);
+
+  const newPhoneE164 = who.kind === "new" && /^[6-9]\d{9}$/.test(v.newPhone) ? `+91${v.newPhone}` : null;
+  const phoneMatches = usePatientsByPhone(newPhoneE164);
+
+  const applyService = (serviceId: string, type: AppointmentType) => {
+    const s = (services.data ?? []).find((x) => x.id === serviceId);
+    if (!touched.duration && s) setValue("duration", s.default_duration_min);
+    if (!touched.fee) setValue("fee", type === "first_consultation" ? defaultFee : Number(s?.default_price ?? defaultFee));
   };
 
-  const pick = (p: PersonPick) => {
-    setValue("patientId", p.patientId);
-    setValue("leadId", p.leadId);
-    setValue("patientName", p.name, { shouldValidate: true });
-    setValue("phone", p.phone, { shouldValidate: true });
-    let type = v.type;
-    let treatment = v.treatment;
-    if (!touched.treatment) {
-      treatment = p.concern;
-      setValue("treatment", treatment);
-    }
-    if (!touched.type && !isEdit) {
-      type = p.kind === "patient" && hasCompletedVisit(db, p.patientId) ? "Follow-up Consultation" : "First Consultation";
-      setValue("type", type);
-    }
-    applyAuto(type, treatment);
-    setMode("selected");
+  /* ---------------------------------------------------------- saving */
+  const failed = (err: unknown) => {
+    const field = scheduleErrorField(err);
+    const msg = errorMessage(err);
+    if (field) setError(field, { message: msg });
+    else setError("root", { message: msg });
+    toast({ tone: "error", title: msg });
   };
 
-  const startWalkIn = (query: string) => {
-    const q = query.trim();
-    const digits = normalizePhone(q);
-    setValue("patientId", undefined);
-    setValue("leadId", undefined);
-    setValue("patientName", /\d/.test(q) ? "" : q);
-    setValue("phone", /\d/.test(q) ? digits : "");
-    clearErrors(["patientName", "phone"]);
-    setMode("new");
-  };
-
-  const changePatient = () => {
-    setValue("patientId", undefined);
-    setValue("leadId", undefined);
-    setValue("patientName", "");
-    setValue("phone", "");
-    setMode("search");
-  };
-
-  const walkInMatch = useMemo(() => {
-    if (mode !== "new") return undefined;
-    const digits = normalizePhone(v.phone ?? "");
-    if (!isValidPhone(digits)) return undefined;
-    return db.patients.find((p) => p.phone === digits);
-  }, [mode, v.phone, db.patients]);
-
-  const submit = handleSubmit((values) => {
-    const av = availabilityOf(values, db, appointment);
-    if (av.tone !== "ok") {
-      setError(av.field ?? "time", { message: av.label });
-      toast({ tone: "error", title: av.label });
-      return;
-    }
-    const payload: NewAppointment = {
-      patientId: values.patientId || undefined,
-      leadId: values.leadId || undefined,
-      patientName: values.patientName.trim(),
-      phone: normalizePhone(values.phone),
-      type: values.type,
-      treatment: values.treatment,
-      date: values.date,
-      time: values.time,
-      duration: values.duration,
-      dermatologistId: values.dermatologistId,
-      fee: values.fee,
-      status: values.status,
-      notes: values.notes?.trim() || undefined,
-    };
-    const res = appointment ? api.updateAppointment(appointment.id, payload) : api.addAppointment(payload);
-    if (!res.ok) {
-      toast({ tone: "error", title: res.error });
-      if (/slot|book|overlap|hour|clos|open|sunday|time/i.test(res.error)) setError("time", { message: res.error });
-      return;
-    }
-    const d = db.dermatologists.find((x) => x.id === res.value.dermatologistId);
-    const when = `${formatWeekday(res.value.date)} · ${formatTime12(res.value.time)}${d ? ` with ${d.name}` : ""}`;
-    if (appointment) {
-      const moved = appointment.date !== res.value.date || appointment.time !== res.value.time;
-      toast({ title: moved ? `Rescheduled ${res.value.patientName}` : "Appointment updated", description: when });
-    } else {
-      toast({ title: `Appointment booked for ${res.value.patientName}`, description: when });
-    }
-    onSaved?.(res.value);
+  const succeeded = (id: string, startsAt: string, title: string, template: "appointment_confirmed" | "appointment_rescheduled" | null) => {
+    const dName = derms.data.find((d) => d.id === v.dermatologistId)?.full_name;
+    const p = istParts(startsAt);
+    toast({
+      title,
+      description: `${formatWeekday(p.date)} · ${formatTime12(istTime(startsAt))}${dName ? ` with ${doctorName(dName)}` : ""}`,
+      action: template ? { label: "Notify patient", onClick: () => notifier.send({ templateKey: template, appointmentId: id }) } : undefined,
+    });
+    onSaved?.({ id, startsAt });
     onClose();
-  });
+  };
 
-  const statusOptions: AppointmentStatus[] =
-    appointment && appointment.status !== "Scheduled" && appointment.status !== "Confirmed"
-      ? ["Scheduled", "Confirmed", appointment.status]
-      : ["Scheduled", "Confirmed"];
-  const durationOptions = DURATION_OPTIONS.includes(v.duration as (typeof DURATION_OPTIONS)[number])
-    ? [...DURATION_OPTIONS]
-    : [...DURATION_OPTIONS, v.duration].filter((n) => Number.isFinite(n)).sort((a, b) => a - b);
+  const times = (values: FormValues) => {
+    const startsAt = istISO(values.date, values.time);
+    return { startsAt, endsAt: addMinutesISO(startsAt, values.duration) };
+  };
 
+  const confirmLead = async (values: FormValues, l: LeadRow, choice: { patientId?: string | null; createNew?: boolean }) => {
+    const { startsAt, endsAt } = times(values);
+    const id = await confirmReq.mutateAsync({
+      leadId: l.id,
+      dermatologistId: values.dermatologistId,
+      startsAt,
+      endsAt,
+      type: values.type,
+      serviceId: values.serviceId || null,
+      fee: values.fee,
+      patientId: choice.patientId ?? null,
+      createNewPatient: choice.createNew ?? false,
+      notes: values.notes.trim() || null,
+    });
+    if (values.packageId) await updateAppt.mutateAsync({ id, patch: { patient_package_id: values.packageId } });
+    return { id, startsAt };
+  };
+
+  const insertFor = async (values: FormValues, pid: string, leadId: string | null) => {
+    const { startsAt, endsAt } = times(values);
+    const row = await createAppt.mutateAsync({
+      patient_id: pid,
+      lead_id: leadId,
+      dermatologist_id: values.dermatologistId,
+      type: values.type,
+      service_id: values.serviceId || null,
+      starts_at: startsAt,
+      ends_at: endsAt,
+      fee: values.fee,
+      notes: values.notes.trim() || null,
+      patient_package_id: values.packageId || null,
+    });
+    return { id: row.id, startsAt };
+  };
+
+  const run = async (values: FormValues, choice?: { patientId?: string | null; createNew?: boolean }) => {
+    setSaving(true);
+    clearErrors("root");
+    try {
+      if (isEdit && appointment) {
+        const { startsAt, endsAt } = times(values);
+        const moved =
+          new Date(startsAt).getTime() !== new Date(appointment.starts_at).getTime() ||
+          new Date(endsAt).getTime() !== new Date(appointment.ends_at).getTime() ||
+          values.dermatologistId !== (appointment.dermatologist_id ?? "");
+        if (moved && !scheduleLocked) await reschedule.mutateAsync({ id: appointment.id, startsAt, endsAt, dermatologistId: values.dermatologistId });
+        const patch: Record<string, unknown> = {};
+        if (values.type !== appointment.type) patch.type = values.type;
+        if ((values.serviceId || null) !== appointment.service_id) patch.service_id = values.serviceId || null;
+        if (values.fee !== Number(appointment.fee ?? 0)) patch.fee = values.fee;
+        if ((values.notes.trim() || null) !== appointment.notes) patch.notes = values.notes.trim() || null;
+        if ((values.packageId || null) !== appointment.patient_package_id) patch.patient_package_id = values.packageId || null;
+        if (Object.keys(patch).length) await updateAppt.mutateAsync({ id: appointment.id, patch });
+        succeeded(appointment.id, moved ? startsAt : appointment.starts_at, moved ? "Appointment rescheduled" : "Appointment updated", moved ? "appointment_rescheduled" : null);
+        return;
+      }
+
+      if (who.kind === "patient") {
+        const r = lead && isPending(lead) ? await confirmLead(values, lead, { patientId: who.patient.id }) : await insertFor(values, who.patient.id, lead?.id ?? null);
+        succeeded(r.id, r.startsAt, `Appointment booked for ${who.patient.full_name}`, "appointment_confirmed");
+        return;
+      }
+
+      if (who.kind === "lead") {
+        const l = who.lead;
+        if (isPending(l)) {
+          const r = await confirmLead(values, l, choice ?? {});
+          succeeded(r.id, r.startsAt, `Appointment booked for ${l.full_name}`, "appointment_confirmed");
+        } else {
+          const pid = await convert.mutateAsync({ leadId: l.id, patientId: choice?.patientId ?? null, createNew: choice?.createNew ?? false });
+          const r = await insertFor(values, pid, l.id);
+          succeeded(r.id, r.startsAt, `Appointment booked for ${l.full_name}`, "appointment_confirmed");
+        }
+        return;
+      }
+
+      if (who.kind === "new") {
+        const name = values.newName.trim().replace(/\s+/g, " ");
+        let bad = false;
+        if (name.length < 2) {
+          setError("newName", { message: "Enter the patient's full name" });
+          bad = true;
+        }
+        if (!/^[6-9]\d{9}$/.test(values.newPhone)) {
+          setError("newPhone", { message: "Enter a valid 10-digit Indian mobile number" });
+          bad = true;
+        }
+        const age = values.newAge.trim() ? Number(values.newAge) : null;
+        if (age !== null && (!Number.isInteger(age) || age < 0 || age > 120)) {
+          setError("newAge", { message: "Age 0–120" });
+          bad = true;
+        }
+        if (bad) return;
+        const patient = await createPatient.mutateAsync({
+          full_name: name,
+          phone: toE164(values.newPhone),
+          gender: (values.newGender || null) as Gender | null,
+          age_years: age,
+          source: "walk_in",
+        });
+        // Keep the new patient selected so a failed booking can be retried without creating a duplicate.
+        setWho({ kind: "patient", patient });
+        const r = await insertFor(values, patient.id, null);
+        succeeded(r.id, r.startsAt, `${patient.full_name} registered and booked`, "appointment_confirmed");
+        return;
+      }
+
+      setError("root", { message: "Choose a patient, or register a new one." });
+    } catch (err) {
+      if (who.kind === "lead" && isDuplicatePhone(err)) {
+        setDup({ phone: who.lead.phone_e164, name: who.lead.full_name, values });
+        return;
+      }
+      failed(err);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const submit = handleSubmit((values) => run(values));
+
+  /* ---------------------------------------------------------- render */
+  const derm = derms.data.find((d) => d.id === v.dermatologistId);
+  const duration = Number.isFinite(v.duration) ? v.duration : 30;
   const summary =
     v.date && isValidISODate(v.date)
-      ? [
-          formatWeekday(v.date),
-          v.time ? formatTimeRange(v.time, Number.isFinite(v.duration) ? v.duration : 30) : "time not set",
-        ].join(" · ") +
-        (derm ? ` with ${derm.name}` : "") +
-        (Number.isFinite(v.fee) ? ` · ${formatINR(v.fee)}` : "")
+      ? `${formatWeekday(v.date)} · ${v.time ? formatTimeRange(timeToMinutes(v.time), duration) : "time not set"}${derm ? ` with ${doctorName(derm.full_name)}` : ""}${
+          Number.isFinite(v.fee) ? ` · ${formatINR(v.fee)}` : ""
+        }`
       : "Choose a date and time";
-
-  const patientError = errors.patientName?.message ?? errors.phone?.message;
+  const durationOptions = DURATIONS.includes(duration) ? DURATIONS : [...DURATIONS, duration].sort((a, b) => a - b);
+  const loadingPrefill = open && !isEdit && ((!!initial?.patientId && prePatient.isLoading) || (!!initial?.leadId && preLead.isLoading));
+  const current = appointment ? { date: istDate(appointment.starts_at), time: istTime(appointment.starts_at) } : undefined;
+  const patientError = who.kind === "search" && errors.root?.message?.startsWith("Choose a patient");
 
   return (
-    <Modal
-      open={open}
-      onClose={onClose}
-      size="lg"
-      title={isEdit ? "Reschedule appointment" : "Schedule appointment"}
-      description={
-        appointment
-          ? `${appointment.patientName} · currently ${formatWeekday(appointment.date)} at ${formatTime12(appointment.time)}`
-          : "Book a consultation or procedure. Booked slots are blocked automatically."
-      }
-      icon={
-        <span className="grid h-9 w-9 place-items-center rounded-full bg-brand-50 text-brand-700 ring-1 ring-brand-600/15">
-          {isEdit ? <CalendarClock size={17} /> : <CalendarPlus size={17} />}
-        </span>
-      }
-      footer={
-        <>
-          <div className="mr-auto flex min-w-0 basis-full items-center gap-3 pb-1 sm:basis-auto sm:max-w-[64%] sm:pb-0">
-            <span
-              aria-hidden
-              className={cn(
-                "h-2.5 w-2.5 shrink-0 rounded-full",
-                availability.tone === "ok" && "bg-brand-500 shadow-[0_0_0_4px_rgb(20_184_166/0.15)]",
-                availability.tone === "error" && "bg-rose-500 shadow-[0_0_0_4px_rgb(244_63_94/0.14)]",
-                availability.tone === "idle" && "bg-ink-300",
-              )}
-            />
-            <div className="min-w-0">
+    <>
+      <Modal
+        open={open}
+        onClose={onClose}
+        size="lg"
+        title={isEdit ? (scheduleLocked ? "Edit appointment" : "Reschedule appointment") : "Schedule appointment"}
+        description={
+          appointment
+            ? `${appointment.patient?.full_name ?? appointment.lead?.full_name ?? "Patient"} · ${appointment.appt_no} · currently ${formatWeekday(istDate(appointment.starts_at))} at ${formatTime12(istTime(appointment.starts_at))}`
+            : "Book a consultation or procedure. The database blocks double-bookings, closed hours, holidays and leave."
+        }
+        icon={
+          <span className="grid h-9 w-9 place-items-center rounded-full bg-brand-50 text-brand-700 ring-1 ring-brand-600/15">
+            {isEdit ? <CalendarClock size={17} /> : <CalendarPlus size={17} />}
+          </span>
+        }
+        footer={
+          <>
+            <div className="mr-auto flex min-w-0 basis-full items-center gap-3 pb-1 sm:max-w-[60%] sm:basis-auto sm:pb-0">
+              <span aria-hidden className={cn("h-2.5 w-2.5 shrink-0 rounded-full", v.time ? "bg-brand-500 shadow-[0_0_0_4px_rgb(20_184_166/0.15)]" : "bg-ink-300")} />
               <p className="truncate text-[13px] font-medium text-ink-900 tabular">{summary}</p>
-              <p
-                className={cn(
-                  "truncate text-[12px]",
-                  availability.tone === "ok" ? "text-brand-700" : availability.tone === "error" ? "text-rose-600" : "text-ink-500",
-                )}
-              >
-                {availability.label}
-              </p>
             </div>
-          </div>
-          <Button variant="secondary" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button variant="primary" type="submit" form={formId} loading={isSubmitting} icon={CalendarCheck}>
-            {isEdit ? "Save changes" : "Book appointment"}
-          </Button>
-        </>
-      }
-    >
-      <form id={formId} onSubmit={submit} noValidate className="space-y-6">
-        {/* ---------------- Patient ---------------- */}
-        <section>
-          <SectionLabel>Patient</SectionLabel>
-          {mode === "selected" && (
-            <SelectedPatientChip name={v.patientName} phone={v.phone} patientId={v.patientId} leadId={v.leadId} onChange={changePatient} />
-          )}
-          {mode === "search" && (
-            <PatientCombobox db={db} onPick={pick} onWalkIn={startWalkIn} invalid={Boolean(patientError)} />
-          )}
-          {mode === "new" && (
-            <div className="rounded-xl bg-canvas p-3.5 ring-1 ring-line">
-              <div className="grid gap-3 sm:grid-cols-2">
-                <Field label="Full name" required error={errors.patientName?.message === EMPTY_NAME_MSG ? "Enter the patient's name" : errors.patientName?.message}>
-                  {(id) => <Input id={id} placeholder="e.g. Riya Shah" autoComplete="off" invalid={Boolean(errors.patientName)} {...register("patientName")} />}
-                </Field>
-                <Field label="Mobile number" required error={errors.phone?.message}>
-                  {(id) => (
-                    <div className="relative">
-                      <span className="pointer-events-none absolute left-3 top-1/2 z-10 -translate-y-1/2 text-[13px] text-ink-400">+91</span>
-                      <Input
-                        id={id}
-                        type="tel"
-                        inputMode="numeric"
-                        placeholder="98200 12345"
-                        autoComplete="off"
-                        className="pl-11 tabular"
-                        invalid={Boolean(errors.phone)}
-                        {...register("phone")}
-                      />
-                    </div>
-                  )}
-                </Field>
-              </div>
-              <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-[12px]">
-                {walkInMatch ? (
-                  <span className="text-ink-600">
-                    This number belongs to <span className="font-medium text-ink-900">{walkInMatch.name}</span> ({walkInMatch.id}).{" "}
-                    <button
-                      type="button"
-                      className="font-medium text-brand-700 hover:underline"
-                      onClick={() =>
-                        pick({
-                          kind: "patient",
-                          id: walkInMatch.id,
-                          patientId: walkInMatch.id,
-                          leadId: walkInMatch.leadId,
-                          name: walkInMatch.name,
-                          phone: walkInMatch.phone,
-                          concern: walkInMatch.concern,
-                          meta: "",
-                        })
-                      }
-                    >
-                      Use existing patient
-                    </button>
-                  </span>
-                ) : (
-                  <span className="text-ink-500">A patient record can be created later from the Patients page.</span>
-                )}
-                <button type="button" onClick={changePatient} className="inline-flex items-center gap-1 font-medium text-brand-700 hover:underline">
-                  <Search size={12} /> Search existing instead
-                </button>
-              </div>
+            <Button variant="secondary" onClick={onClose}>
+              Cancel
+            </Button>
+            <Button variant="primary" type="submit" form={formId} loading={saving} disabled={loadingPrefill} icon={CalendarCheck}>
+              {isEdit ? "Save changes" : lead && isPending(lead) ? "Confirm booking" : "Book appointment"}
+            </Button>
+          </>
+        }
+      >
+        <form id={formId} onSubmit={submit} noValidate className="space-y-6">
+          {errors.root?.message && !patientError && (
+            <div role="alert" className="flex items-start gap-2.5 rounded-xl bg-rose-50 px-3.5 py-2.5 text-[13px] text-rose-700 ring-1 ring-inset ring-rose-600/10">
+              <AlertCircle size={15} className="mt-0.5 shrink-0" />
+              {errors.root.message}
             </div>
           )}
-          {mode !== "new" && patientError && (
-            <p role="alert" className="mt-1.5 text-[12px] font-medium text-rose-600">
-              {mode === "search" ? "Select a patient or add a walk-in" : patientError}
-            </p>
-          )}
-        </section>
 
-        {/* ---------------- Visit ---------------- */}
-        <section className="grid gap-4 sm:grid-cols-2">
-          <Field label="Consultation type" required error={errors.type?.message}>
-            {(id) => (
-              <Select
-                id={id}
-                {...register("type", {
-                  onChange: (e: ChangeEvent<HTMLSelectElement>) => {
-                    const t = e.target.value as AppointmentType;
-                    const next = { ...touched, type: true };
-                    setTouched(next);
-                    applyAuto(t, v.treatment, next);
-                  },
-                })}
-              >
-                {APPOINTMENT_TYPES.map((t) => (
-                  <option key={t} value={t}>
-                    {t}
-                  </option>
-                ))}
-              </Select>
-            )}
-          </Field>
-          <Field label="Treatment required" required error={errors.treatment?.message}>
-            {(id) => (
-              <Select
-                id={id}
-                {...register("treatment", {
-                  onChange: (e: ChangeEvent<HTMLSelectElement>) => {
-                    const next = { ...touched, treatment: true };
-                    setTouched(next);
-                    applyAuto(v.type, e.target.value as Service, next);
-                  },
-                })}
-              >
-                {SERVICES.map((s) => (
-                  <option key={s} value={s}>
-                    {s}
-                  </option>
-                ))}
-              </Select>
-            )}
-          </Field>
-        </section>
-
-        {/* ---------------- Dermatologist ---------------- */}
-        <section>
-          <SectionLabel required>Dermatologist</SectionLabel>
-          <div role="radiogroup" aria-label="Dermatologist" className="grid gap-2 sm:grid-cols-3">
-            {db.dermatologists.map((d) => {
-              const active = v.dermatologistId === d.id;
-              const tone = TONE_CLASSES[d.tone];
-              const booked = db.appointments.filter(
-                (a) => a.dermatologistId === d.id && a.date === v.date && isActiveAppointment(a.status) && a.id !== appointment?.id,
-              ).length;
-              return (
-                <button
-                  key={d.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={active}
-                  onClick={() => {
-                    setValue("dermatologistId", d.id, { shouldValidate: true });
-                    clearErrors("time");
-                  }}
-                  className={cn(
-                    "flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-left ring-1 transition-[box-shadow,background] duration-150",
-                    active ? "bg-brand-50/60 ring-[1.5px] ring-brand-500 shadow-glow" : "bg-white ring-line-strong hover:ring-ink-300",
-                  )}
-                >
-                  <span className={cn("grid h-8 w-8 shrink-0 place-items-center rounded-full text-[11.5px] font-semibold", tone.soft, tone.text)}>
-                    {d.initials}
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-[13px] font-medium text-ink-900">{d.name}</span>
-                    <span className="block truncate text-[11.5px] text-ink-500">
-                      {v.date && clinicHoursFor(v.date) ? `${booked} booked this day` : d.title}
-                    </span>
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-          {errors.dermatologistId?.message && <p className="mt-1.5 text-[12px] font-medium text-rose-600">{errors.dermatologistId.message}</p>}
-        </section>
-
-        {/* ---------------- Date ---------------- */}
-        <section>
-          <div className="mb-2 flex items-center justify-between gap-3">
-            <SectionLabel required className="mb-0">
-              Date
-            </SectionLabel>
-            <input
-              type="date"
-              aria-label="Pick another date"
-              value={v.date}
-              min={isEdit ? undefined : todayISO()}
-              onChange={(e) => {
-                setValue("date", e.target.value, { shouldValidate: true });
-                clearErrors("time");
-              }}
-              className="h-8 rounded-lg bg-white px-2.5 text-[12.5px] text-ink-700 ring-1 ring-inset ring-line-strong tabular hover:ring-ink-300 focus:outline-none focus:ring-[1.5px] focus:ring-brand-500"
-            />
-          </div>
-          <DayStrip
-            db={db}
-            selected={v.date}
-            duration={Number.isFinite(v.duration) ? v.duration : 30}
-            dermatologistId={v.dermatologistId}
-            excludeId={appointment?.id}
-            onSelect={(date) => {
-              setValue("date", date, { shouldValidate: true });
-              clearErrors("time");
-            }}
-          />
-          {errors.date?.message && <p className="mt-1.5 text-[12px] font-medium text-rose-600">{errors.date.message}</p>}
-        </section>
-
-        {/* ---------------- Time ---------------- */}
-        <section>
-          <div className="mb-2 flex items-center justify-between gap-3">
-            <SectionLabel required className="mb-0">
-              Time
-            </SectionLabel>
-            <div className="flex items-center gap-3 text-[11.5px] text-ink-500">
-              <span className="inline-flex items-center gap-1.5">
-                <span className="h-2 w-2 rounded-full bg-white ring-1 ring-line-strong" /> Free
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span className="h-2 w-2 rounded-full bg-ink-300" /> Booked
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span className="h-2 w-2 rounded-full bg-brand-600" /> Selected
-              </span>
-            </div>
-          </div>
-          <SlotGrid
-            db={db}
-            date={v.date}
-            duration={Number.isFinite(v.duration) ? v.duration : 30}
-            dermatologistId={v.dermatologistId}
-            original={appointment}
-            selected={v.time}
-            onSelect={(t) => {
-              setValue("time", t, { shouldValidate: true });
-              clearErrors("time");
-            }}
-            onJump={(date) => setValue("date", date, { shouldValidate: true })}
-          />
-          {errors.time?.message && <p className="mt-1.5 text-[12px] font-medium text-rose-600">{errors.time.message}</p>}
-        </section>
-
-        {/* ---------------- Duration / fee / status ---------------- */}
-        <section className="grid gap-4 sm:grid-cols-3">
-          <Field label="Duration" hint={touched.duration ? undefined : "Set from consultation type"} error={errors.duration?.message}>
-            {(id) => (
-              <Select
-                id={id}
-                {...register("duration", {
-                  valueAsNumber: true,
-                  onChange: () => setTouched((t) => ({ ...t, duration: true })),
-                })}
-              >
-                {durationOptions.map((d) => (
-                  <option key={d} value={d}>
-                    {d < 60 ? `${d} min` : d % 60 ? `${Math.floor(d / 60)} hr ${d % 60} min` : `${d / 60} hr`}
-                  </option>
-                ))}
-              </Select>
-            )}
-          </Field>
-          <Field
-            label="Consultation fee"
-            required
-            error={errors.fee?.message}
-            hint={
-              Number.isFinite(v.fee) && v.fee !== autoFee ? (
-                <button
-                  type="button"
-                  className="inline-flex items-center gap-1 font-medium text-brand-700 hover:underline"
-                  onClick={() => {
-                    setValue("fee", autoFee, { shouldValidate: true });
-                    setTouched((t) => ({ ...t, fee: false }));
-                  }}
-                >
-                  <Sparkles size={11} /> Use suggested {formatINR(autoFee)}
-                </button>
-              ) : (
-                "Suggested for this visit"
-              )
-            }
-          >
-            {(id) => (
-              <Input
-                id={id}
-                type="number"
-                inputMode="numeric"
-                min={0}
-                step={50}
-                icon={IndianRupee}
-                className="tabular"
-                invalid={Boolean(errors.fee)}
-                {...register("fee", {
-                  valueAsNumber: true,
-                  onChange: () => setTouched((t) => ({ ...t, fee: true })),
-                })}
+          {/* ---------------- Patient ---------------- */}
+          <section>
+            <SectionLabel required>Patient</SectionLabel>
+            {isEdit && appointment ? (
+              <SelectedPatientChip
+                name={appointment.patient?.full_name ?? appointment.lead?.full_name ?? "Patient"}
+                phone={appointment.patient?.phone_e164 ?? appointment.lead?.phone_e164 ?? ""}
+                badge={appointment.patient?.patient_no ?? "Enquiry"}
               />
+            ) : loadingPrefill ? (
+              <div className="h-[62px] animate-pulse rounded-xl bg-muted" />
+            ) : who.kind === "patient" ? (
+              <SelectedPatientChip
+                name={who.patient.full_name}
+                phone={who.patient.phone_e164}
+                badge={who.patient.patient_no}
+                onChange={lead ? undefined : () => setWho({ kind: "search" })}
+              />
+            ) : who.kind === "lead" ? (
+              <div className="space-y-1.5">
+                <SelectedPatientChip name={who.lead.full_name} phone={who.lead.phone_e164} badge={`Enquiry ${who.lead.lead_no}`} badgeTone="sky" />
+                <p className="text-[12px] text-ink-500">A patient record is created (or the matching one linked) when you book.</p>
+              </div>
+            ) : who.kind === "search" ? (
+              <>
+                <PatientCombobox
+                  defaultOpen
+                  invalid={!!patientError}
+                  onPick={(p) => {
+                    setWho({ kind: "patient", patient: p });
+                    clearErrors("root");
+                  }}
+                  onNew={(q) => {
+                    const t = q.trim();
+                    const digits = t.replace(/\D/g, "").slice(-10);
+                    setValue("newName", /\d/.test(t) ? "" : t);
+                    setValue("newPhone", /\d/.test(t) ? digits : "");
+                    setValue("newGender", "");
+                    setValue("newAge", "");
+                    clearErrors();
+                    setWho({ kind: "new" });
+                  }}
+                />
+                {patientError && (
+                  <p role="alert" className="mt-1.5 text-[12px] font-medium text-rose-600">
+                    Choose a patient, or register a new one.
+                  </p>
+                )}
+              </>
+            ) : (
+              <div className="rounded-xl bg-canvas p-3.5 ring-1 ring-line">
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <Field label="Full name" required error={errors.newName?.message}>
+                    {(id) => <Input id={id} placeholder="e.g. Riya Shah" autoComplete="off" invalid={!!errors.newName} {...register("newName")} />}
+                  </Field>
+                  <Field label="Mobile number" required error={errors.newPhone?.message}>
+                    {(id) => (
+                      <div className="relative">
+                        <span className="pointer-events-none absolute left-3 top-1/2 z-10 -translate-y-1/2 text-[13px] text-ink-400">+91</span>
+                        <Input
+                          id={id}
+                          type="tel"
+                          inputMode="numeric"
+                          placeholder="98200 12345"
+                          autoComplete="off"
+                          maxLength={10}
+                          className="pl-11 tabular"
+                          invalid={!!errors.newPhone}
+                          {...register("newPhone", { onChange: (e) => setValue("newPhone", String(e.target.value).replace(/\D/g, "").slice(0, 10)) })}
+                        />
+                      </div>
+                    )}
+                  </Field>
+                  <Field label="Gender" optional>
+                    <Segmented<string>
+                      ariaLabel="Gender"
+                      value={v.newGender}
+                      onChange={(g) => setValue("newGender", v.newGender === g ? "" : g)}
+                      className="w-full [&>button]:flex-1 [&>button]:justify-center"
+                      options={GENDERS}
+                    />
+                  </Field>
+                  <Field label="Age" optional error={errors.newAge?.message}>
+                    {(id) => <Input id={id} inputMode="numeric" maxLength={3} placeholder="—" invalid={!!errors.newAge} {...register("newAge")} />}
+                  </Field>
+                </div>
+                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-[12px]">
+                  {phoneMatches.data && phoneMatches.data.length > 0 ? (
+                    <span className="text-ink-600">
+                      This number is registered to{" "}
+                      {phoneMatches.data.slice(0, 3).map((p, i) => (
+                        <span key={p.id}>
+                          {i > 0 && ", "}
+                          <button type="button" className="font-medium text-brand-700 hover:underline" onClick={() => setWho({ kind: "patient", patient: p })}>
+                            {p.full_name} ({p.patient_no})
+                          </button>
+                        </span>
+                      ))}
+                      . Pick one to use the existing record, or continue to register a family member.
+                    </span>
+                  ) : (
+                    <span className="text-ink-500">A patient record is created with these details. You can complete it later in Patients.</span>
+                  )}
+                  <button type="button" onClick={() => setWho({ kind: "search" })} className="inline-flex items-center gap-1 font-medium text-brand-700 hover:underline">
+                    <Search size={12} /> Search existing instead
+                  </button>
+                </div>
+              </div>
             )}
-          </Field>
-          <Field label="Status">
-            {(id) => (
-              <Select id={id} {...register("status")}>
-                {statusOptions.map((s) => (
-                  <option key={s} value={s}>
-                    {s}
-                  </option>
-                ))}
-              </Select>
-            )}
-          </Field>
-        </section>
+          </section>
 
-        <Field label="Notes" optional error={errors.notes?.message}>
-          {(id) => (
-            <Textarea
-              id={id}
-              rows={2}
-              placeholder="Anything the dermatologist should know (keep it non-sensitive)"
-              invalid={Boolean(errors.notes)}
-              {...register("notes")}
-            />
+          {/* ---------------- Visit ---------------- */}
+          <section className="grid gap-4 sm:grid-cols-2">
+            <Field label="Service" optional error={errors.serviceId?.message}>
+              {(id) => (
+                <Select
+                  id={id}
+                  {...register("serviceId", {
+                    onChange: (e) => applyService(String(e.target.value), v.type),
+                  })}
+                >
+                  <option value="">General consultation (no specific service)</option>
+                  {activeServices.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                      {s.is_active ? "" : " (inactive)"}
+                    </option>
+                  ))}
+                </Select>
+              )}
+            </Field>
+            <Field label="Appointment type" required error={errors.type?.message}>
+              {(id) => (
+                <Select
+                  id={id}
+                  {...register("type", {
+                    onChange: (e) => {
+                      setTouched((t) => ({ ...t, type: true }));
+                      applyService(v.serviceId, e.target.value as AppointmentType);
+                    },
+                  })}
+                >
+                  {APPOINTMENT_TYPES.map((t) => (
+                    <option key={t} value={t}>
+                      {APPOINTMENT_TYPE_LABEL[t]}
+                    </option>
+                  ))}
+                </Select>
+              )}
+            </Field>
+          </section>
+
+          {/* ---------------- Dermatologist ---------------- */}
+          <section>
+            <SectionLabel required>Dermatologist</SectionLabel>
+            {derms.data.length === 0 && !derms.isLoading ? (
+              <p className="rounded-xl bg-canvas px-4 py-3 text-[12.5px] text-ink-600 ring-1 ring-line">
+                No active dermatologists yet. An administrator can invite one from Staff.
+              </p>
+            ) : (
+              <div role="radiogroup" aria-label="Dermatologist" className="grid gap-2 sm:grid-cols-3">
+                {derms.data.map((d) => {
+                  const active = v.dermatologistId === d.id;
+                  const tone = toneFor(d.calendar_tone, d.id);
+                  return (
+                    <button
+                      key={d.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      disabled={!!scheduleLocked}
+                      onClick={() => {
+                        setValue("dermatologistId", d.id, { shouldValidate: true });
+                        clearErrors(["time", "dermatologistId"]);
+                      }}
+                      className={cn(
+                        "flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-left ring-1 transition-[box-shadow,background] duration-150 disabled:opacity-60",
+                        active ? "bg-brand-50/60 shadow-glow ring-[1.5px] ring-brand-500" : "bg-white ring-line-strong hover:ring-ink-300",
+                      )}
+                    >
+                      <span className={cn("grid h-8 w-8 shrink-0 place-items-center rounded-full text-[11.5px] font-semibold", tone.soft, tone.text)}>
+                        {d.full_name
+                          .replace(/^dr\.?\s+/i, "")
+                          .split(/\s+/)
+                          .map((x) => x[0])
+                          .slice(0, 2)
+                          .join("")
+                          .toUpperCase()}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[13px] font-medium text-ink-900">{doctorName(d.full_name)}</span>
+                        <span className="block truncate text-[11.5px] text-ink-500">{d.registration_no ? `Reg. ${d.registration_no}` : "Dermatologist"}</span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+            {errors.dermatologistId?.message && <p className="mt-1.5 text-[12px] font-medium text-rose-600">{errors.dermatologistId.message}</p>}
+          </section>
+
+          {/* ---------------- Date & time ---------------- */}
+          {scheduleLocked ? (
+            <p className="rounded-xl bg-canvas px-4 py-3 text-[12.5px] text-ink-600 ring-1 ring-line">
+              This appointment is {appointment?.status.replace(/_/g, " ")}, so its time can no longer change. You can still edit the details below.
+            </p>
+          ) : (
+            <section>
+              <div className="mb-2 flex items-center justify-between gap-3">
+                <SectionLabel required className="mb-0">
+                  Date & time
+                </SectionLabel>
+                <input
+                  type="date"
+                  aria-label="Pick another date"
+                  value={v.date}
+                  min={istToday()}
+                  onChange={(e) => {
+                    setValue("date", e.target.value, { shouldValidate: true });
+                    setValue("time", "");
+                    clearErrors(["time", "date"]);
+                  }}
+                  className="h-8 rounded-lg bg-white px-2.5 text-[12.5px] text-ink-700 ring-1 ring-inset ring-line-strong tabular hover:ring-ink-300 focus:outline-none focus:ring-[1.5px] focus:ring-brand-500"
+                />
+              </div>
+              <SlotPicker
+                dermatologistId={v.dermatologistId}
+                date={v.date}
+                onDate={(date) => {
+                  setValue("date", date, { shouldValidate: true });
+                  if (!current || current.date !== date) setValue("time", "");
+                  clearErrors(["time", "date"]);
+                }}
+                time={v.time}
+                onTime={(t) => {
+                  setValue("time", t, { shouldValidate: true });
+                  clearErrors("time");
+                }}
+                duration={duration}
+                excludeId={appointment?.id}
+                current={current}
+              />
+              {(errors.date?.message || errors.time?.message) && (
+                <p role="alert" className="mt-1.5 text-[12px] font-medium text-rose-600">
+                  {errors.date?.message ?? errors.time?.message}
+                </p>
+              )}
+            </section>
           )}
-        </Field>
-      </form>
-    </Modal>
+
+          {/* ---------------- Duration / fee / package ---------------- */}
+          <section className="grid gap-4 sm:grid-cols-2">
+            <Field label="Duration" hint={touched.duration ? undefined : service ? "From the service's default" : undefined} error={errors.duration?.message}>
+              {(id) => (
+                <Select
+                  id={id}
+                  disabled={!!scheduleLocked}
+                  {...register("duration", { valueAsNumber: true, onChange: () => setTouched((t) => ({ ...t, duration: true })) })}
+                >
+                  {durationOptions.map((d) => (
+                    <option key={d} value={d}>
+                      {formatDuration(d)}
+                    </option>
+                  ))}
+                </Select>
+              )}
+            </Field>
+            <Field
+              label="Fee"
+              required
+              error={errors.fee?.message}
+              hint={
+                Number.isFinite(v.fee) && v.fee !== suggestedFee ? (
+                  <button
+                    type="button"
+                    className="inline-flex items-center gap-1 font-medium text-brand-700 hover:underline"
+                    onClick={() => {
+                      setValue("fee", suggestedFee, { shouldValidate: true });
+                      setTouched((t) => ({ ...t, fee: false }));
+                    }}
+                  >
+                    <Sparkles size={11} /> Use {v.type === "first_consultation" ? "consultation fee" : "service price"} {formatINR(suggestedFee)}
+                  </button>
+                ) : v.type === "first_consultation" ? (
+                  "Clinic consultation fee"
+                ) : service?.default_price != null ? (
+                  "Service price"
+                ) : (
+                  "Clinic consultation fee"
+                )
+              }
+            >
+              {(id) => (
+                <Input
+                  id={id}
+                  type="number"
+                  inputMode="decimal"
+                  min={0}
+                  step={50}
+                  icon={IndianRupee}
+                  className="tabular"
+                  invalid={!!errors.fee}
+                  {...register("fee", { valueAsNumber: true, onChange: () => setTouched((t) => ({ ...t, fee: true })) })}
+                />
+              )}
+            </Field>
+            {patientId && usablePackages.length > 0 && (
+              <Field label="Use a package session" optional hint="A session is deducted automatically when the visit is completed." className="sm:col-span-2">
+                {(id) => (
+                  <div className="relative">
+                    <Package size={15} className="pointer-events-none absolute left-3 top-1/2 z-[1] -translate-y-1/2 text-ink-400" />
+                    <Select id={id} className="pl-9" {...register("packageId")}>
+                      <option value="">Don't use a package</option>
+                      {usablePackages.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.package?.name ?? "Package"} · {p.sessions_total - p.sessions_used} of {p.sessions_total} left
+                          {p.expires_on ? ` · expires ${p.expires_on}` : ""}
+                        </option>
+                      ))}
+                    </Select>
+                  </div>
+                )}
+              </Field>
+            )}
+          </section>
+
+          <Field label="Notes" optional error={errors.notes?.message}>
+            {(id) => (
+              <Textarea id={id} rows={2} placeholder="Anything the dermatologist should know (non-clinical)" invalid={!!errors.notes} {...register("notes")} />
+            )}
+          </Field>
+        </form>
+      </Modal>
+
+      <DuplicatePatientDialog
+        open={!!dup}
+        phone={dup?.phone ?? null}
+        name={dup?.name ?? ""}
+        pending={saving}
+        onClose={() => setDup(null)}
+        onChoose={(pid) => {
+          const values = dup?.values;
+          setDup(null);
+          if (values) void run(values, pid ? { patientId: pid } : { createNew: true });
+        }}
+      />
+      {notifier.element}
+    </>
   );
 }
-
-const EMPTY_NAME_MSG = "Select a patient or add a walk-in";
 
 function SectionLabel({ children, required, className }: { children: ReactNode; required?: boolean; className?: string }) {
   return (
@@ -706,194 +815,4 @@ function SectionLabel({ children, required, className }: { children: ReactNode; 
       {required && <span className="text-rose-500">*</span>}
     </div>
   );
-}
-
-/* ---------------------------------------------------------- day strip */
-
-function DayStrip({
-  db,
-  selected,
-  duration,
-  dermatologistId,
-  excludeId,
-  onSelect,
-}: {
-  db: DB;
-  selected: string;
-  duration: number;
-  dermatologistId: string;
-  excludeId?: string;
-  onSelect: (date: string) => void;
-}) {
-  const days = useMemo(() => {
-    const out: Array<{ date: string; free: number }> = [];
-    const today = todayISO();
-    for (let i = 0; out.length < 12 && i < 21; i++) {
-      const date = addDaysISO(today, i);
-      if (!clinicHoursFor(date)) continue;
-      const free = daySlots(db.appointments, date, duration, dermatologistId || undefined, excludeId).filter(
-        (s) => !s.past && !s.conflict,
-      ).length;
-      if (date === today && free === 0) continue;
-      out.push({ date, free });
-    }
-    return out;
-  }, [db.appointments, duration, dermatologistId, excludeId]);
-
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const el = ref.current?.querySelector<HTMLElement>("[data-active=true]");
-    el?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [selected]);
-
-  const today = todayISO();
-  return (
-    <div ref={ref} className="scroll-thin -mx-1 flex gap-1.5 overflow-x-auto px-1 pb-1.5 pt-0.5">
-      {days.map(({ date, free }) => {
-        const d = new Date(Number(date.slice(0, 4)), Number(date.slice(5, 7)) - 1, Number(date.slice(8, 10)));
-        const active = date === selected;
-        return (
-          <button
-            key={date}
-            type="button"
-            data-active={active}
-            aria-pressed={active}
-            aria-label={`${formatWeekday(date)}, ${free} free slots`}
-            onClick={() => onSelect(date)}
-            className={cn(
-              "flex w-[62px] shrink-0 flex-col items-center rounded-xl px-1 py-2 ring-1 transition-[background,box-shadow,color] duration-150",
-              active
-                ? "bg-brand-600 text-white ring-brand-600 shadow-[0_6px_16px_-8px_rgb(13_148_136/0.7)]"
-                : "bg-white text-ink-800 ring-line-strong hover:ring-ink-300",
-            )}
-          >
-            <span className={cn("text-[10.5px] font-medium uppercase tracking-[0.06em]", active ? "text-white/80" : "text-ink-400")}>
-              {date === today ? "Today" : WEEKDAYS_SHORT[d.getDay()]}
-            </span>
-            <span className="mt-0.5 text-[16px] font-semibold leading-tight tabular">{d.getDate()}</span>
-            <span className={cn("text-[10.5px]", active ? "text-white/75" : "text-ink-400")}>{MONTHS_SHORT[d.getMonth()]}</span>
-            <span
-              className={cn(
-                "mt-1 rounded-full px-1.5 text-[10px] font-medium tabular",
-                active ? "bg-white/20 text-white" : free === 0 ? "bg-rose-50 text-rose-600" : free < 6 ? "bg-amber-50 text-amber-700" : "bg-brand-50 text-brand-700",
-              )}
-            >
-              {free === 0 ? "Full" : `${free} free`}
-            </span>
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
-/* ----------------------------------------------------------- slot grid */
-
-function SlotGrid({
-  db,
-  date,
-  duration,
-  dermatologistId,
-  original,
-  selected,
-  onSelect,
-  onJump,
-}: {
-  db: DB;
-  date: string;
-  duration: number;
-  dermatologistId: string;
-  original?: Appointment;
-  selected: string;
-  onSelect: (time: string) => void;
-  onJump: (date: string) => void;
-}) {
-  const slots = useMemo(
-    () => (date && isValidISODate(date) ? daySlots(db.appointments, date, duration, dermatologistId || undefined, original?.id) : []),
-    [db.appointments, date, duration, dermatologistId, original?.id],
-  );
-
-  if (!date || !isValidISODate(date)) {
-    return <SlotMessage>Choose a date to see available times.</SlotMessage>;
-  }
-  if (!clinicHoursFor(date)) {
-    const next = nextOpenDate(addDaysISO(date, 1));
-    return (
-      <SlotMessage>
-        The clinic is closed on Sundays.{" "}
-        <button type="button" className="font-medium text-brand-700 hover:underline" onClick={() => onJump(next)}>
-          Try {formatWeekday(next)}
-        </button>
-      </SlotMessage>
-    );
-  }
-  if (!dermatologistId) return <SlotMessage>Choose a dermatologist to see their availability.</SlotMessage>;
-
-  const isOriginal = (t: string) => original && original.date === date && original.time === t;
-  const usable = slots.filter((s) => (!s.past || isOriginal(s.time)) && !s.conflict);
-  const groups: Array<{ label: string; items: SlotInfo[] }> = [
-    { label: "Morning", items: slots.filter((s) => s.minutes < 12 * 60) },
-    { label: "Afternoon", items: slots.filter((s) => s.minutes >= 12 * 60 && s.minutes < 17 * 60) },
-    { label: "Evening", items: slots.filter((s) => s.minutes >= 17 * 60) },
-  ].filter((g) => g.items.length);
-
-  return (
-    <div className="space-y-3 rounded-xl bg-canvas p-3 ring-1 ring-line">
-      {usable.length === 0 && (
-        <p className="text-[12.5px] text-ink-600">
-          No free {duration}-minute slots on this day.{" "}
-          <button type="button" className="font-medium text-brand-700 hover:underline" onClick={() => onJump(nextOpenDate(addDaysISO(date, 1)))}>
-            Check the next clinic day
-          </button>
-        </p>
-      )}
-      {groups.map((g) => (
-        <div key={g.label}>
-          <div className="mb-1.5 text-[11px] font-medium uppercase tracking-[0.06em] text-ink-400">{g.label}</div>
-          <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-6">
-            {g.items.map((s) => {
-              const orig = isOriginal(s.time);
-              const disabled = (!orig && s.past) || Boolean(s.conflict);
-              const active = selected === s.time;
-              const label = formatTime12(s.time);
-              return (
-                <button
-                  key={s.time}
-                  type="button"
-                  disabled={disabled}
-                  aria-pressed={active}
-                  title={s.conflict ? `Booked: ${s.conflict.patientName} at ${formatTime12(s.conflict.time)}` : s.past && !orig ? "In the past" : undefined}
-                  onClick={() => onSelect(s.time)}
-                  className={cn(
-                    "relative h-8 rounded-lg text-[12.5px] font-medium tabular ring-1 transition-[background,box-shadow,color] duration-150",
-                    active
-                      ? "bg-brand-600 text-white ring-brand-600 shadow-[0_4px_12px_-6px_rgb(13_148_136/0.8)]"
-                      : s.conflict
-                        ? "bg-muted text-ink-300 line-through ring-transparent"
-                        : disabled
-                          ? "bg-transparent text-ink-300 ring-transparent"
-                          : "bg-white text-ink-800 ring-line-strong hover:text-brand-800 hover:ring-brand-400",
-                    disabled && "cursor-not-allowed",
-                  )}
-                >
-                  {label.replace(/ (AM|PM)$/, "")}
-                  <span className={cn("ml-0.5 text-[10px]", active ? "text-white/75" : "text-ink-400")}>{label.slice(-2)}</span>
-                  {orig && !active && <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-champagne-400" aria-label="Current slot" />}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      ))}
-      {original && original.date === date && (
-        <p className="flex items-center gap-1.5 text-[11.5px] text-ink-500">
-          <span className="h-1.5 w-1.5 rounded-full bg-champagne-400" /> Current slot
-        </p>
-      )}
-    </div>
-  );
-}
-
-function SlotMessage({ children }: { children: ReactNode }) {
-  return <div className="rounded-xl bg-canvas px-4 py-4 text-[12.5px] text-ink-600 ring-1 ring-line">{children}</div>;
 }

@@ -1,40 +1,44 @@
-# APEX Speciality Clinic: practice dashboard (demo)
+# APEX Speciality Clinic: clinic management system
 
-A dermatology clinic management dashboard covering leads CRM, appointment calendar, patients, payments, reports and settings. It runs entirely in the browser and keeps its data in `localStorage`. There is no backend and you need no API keys.
+The staff application for a single-location dermatology clinic. It covers enquiries and leads, appointment requests and scheduling, patients and documents, consultations, digital prescriptions, billing and payments, treatment packages, inventory, WhatsApp notifications, reports, staff management and settings.
 
-- **Live:** `/apex-clinic/admin/` on the site's GitHub Pages address (public site: `/apex-clinic/`)
-- **Stack:** React 18 · TypeScript · Vite 6 · Tailwind CSS v4 · React Router (hash) · Recharts · framer-motion · react-hook-form + zod · Lucide
+- **Frontend:** this folder, a React 18 + TypeScript SPA (Vite 6, Tailwind v4, TanStack Query, react-hook-form + zod, Recharts, Lucide). It is built into `../apex-clinic/admin/` and served as static files (GitHub Pages works).
+- **Backend:** Supabase (Postgres with Row Level Security, Auth, Storage, Edge Functions) in `../supabase/`. See `../supabase/README.md` for setup.
+- **Design and permissions:** `../docs/production-design.md`.
 
-## How website leads reach the dashboard
+The app holds no data of its own. Everything is read from and written to the clinic's Supabase project, and access is enforced by the database for each staff role. Without configuration the app shows a setup screen; it never falls back to sample data.
 
-The public site (`apex-clinic/index.html`) saves each consultation request to `localStorage["apex.leads"]`. The dashboard is served from the same origin. It imports any new rows on load, on window focus, and when another tab changes that key (the `storage` event). Imported rows are tagged with source **Website**. Manual leads (walk-in, phone, WhatsApp, Instagram, referral) are added in the Leads module. Both kinds go into the same CRM.
+## Configure
 
-Because the data lives in the browser, a lead submitted on one device only appears in a dashboard opened in the same browser. That's fine for a demo. A production version would swap `src/data/store.tsx` for an API with the same `DataApi` interface (`src/types.ts`).
+Create `apex-admin/.env.local`. It is git-ignored; `.env.example` lists the variables.
+
+```
+VITE_SUPABASE_URL=https://<project-ref>.supabase.co
+VITE_SUPABASE_ANON_KEY=<anon public key>
+```
+
+Only these two public values belong here. The service-role key, WhatsApp tokens and every other secret are Supabase Edge Function secrets and must never appear in this folder.
 
 ## Develop
 
 ```bash
 cd apex-admin
 npm install
-npm run dev      # http://localhost:5173
-npm run build    # type-checks, then writes ../apex-clinic/admin (commit this for GitHub Pages)
+npm run dev        # http://localhost:5173 (talks to the Supabase project in .env.local)
+npm run typecheck
+npm run build      # type-checks, then writes ../apex-clinic/admin (commit this for GitHub Pages)
 ```
 
 ## Structure
 
 ```
 src/
-  types.ts                 domain contract (types, constants, DataApi)
-  data/                    localStorage store, seed generator, selectors, website sync
-  components/ui/           design-system primitives (Button, Card, Modal, SlideOver, Toast…)
-  components/layout/       sidebar, top bar, ⌘K search, notifications
-  features/appointments/   shared scheduling modal
-  pages/                   overview, leads, appointments, patients, payments, reports, settings, login
+  auth.tsx                 Supabase Auth session, staff profile/role, invite + recovery links, idle sign-out
+  lib/supabase.ts          client (anon key only) and error mapping
+  lib/permissions.ts       role → area/action rules (mirrors the RLS matrix; UI only)
+  data/db.ts               typed database contract (tables, enums, RPCs, report types)
+  data/api/*.ts            TanStack Query hooks per module
+  features/*               cross-page UI (booking, patients, clinical, billing, notifications)
+  pages/*                  one folder per area; a page appears in the app only when its file exists
+  components/ui, layout    design system and app shell
 ```
-
-The demo data is fictional. Phone numbers use the `90000 xxxxx` range, emails use `example.com`, and dates are generated relative to today. Settings → Data lets you reset it.
-
-## Credits
-
-- **[@abhee7](https://github.com/abhee7)**: practice dashboard and the website-to-dashboard lead integration
-- **Parth Patil ([@parthh001](https://github.com/parthh001))**: the original APEX Speciality Clinic website and portfolio this project builds on

@@ -5,6 +5,7 @@ import {
   ArrowDownWideNarrow,
   ArrowUpDown,
   ArrowUpNarrowWide,
+  BellRing,
   Calendar,
   CalendarClock,
   Check,
@@ -14,28 +15,17 @@ import {
   List,
   Radio,
   Stethoscope,
+  UserRound,
   X,
   type LucideIcon,
 } from "lucide-react";
-import { LEAD_SOURCES, LEAD_STATUSES, SERVICES, type Lead, type LeadSource, type LeadStatus } from "@/types";
+import { EMPTY_LEAD_FILTERS, LEAD_SOURCES, LEAD_STATUSES, type DatePreset, type FollowUpFilter, type LeadFilters as Filters, type LeadSort } from "@/data/api/leads";
+import type { ServiceRow, StaffDirRow } from "@/data/api/appointments";
 import { Checkbox, Input, Menu, SearchInput, Segmented } from "@/components/ui";
-import { LEAD_STATUS_TONE, SOURCE_TONE } from "@/lib/status";
 import { useDismiss } from "@/lib/hooks";
 import { cn, formatDateShort } from "@/lib/utils";
-import {
-  DATE_PRESET_LABEL,
-  EMPTY_FILTERS,
-  SORT_LABEL,
-  TONE_DOT,
-  activeFilterCount,
-  type DatePreset,
-  type LeadFilterState,
-  type SortKey,
-  type ViewMode,
-} from "./leadUtils";
-import { todayISO } from "@/lib/dates";
-
-/* ------------------------------------------------------ popover chip */
+import { istToday } from "@/features/appointments/schedule";
+import { DATE_PRESET_LABEL, LEAD_STATUS_LABEL, LEAD_STATUS_TONE, SORT_LABEL, SOURCE_LABEL, SOURCE_TONE, TONE_DOT, type ViewMode } from "./leadUtils";
 
 function FilterPopover({
   label,
@@ -49,7 +39,6 @@ function FilterPopover({
   icon: LucideIcon;
   value?: string;
   active: boolean;
-  /** literal Tailwind width class for sm+ (mobile renders as a bottom sheet) */
   widthClass?: string;
   children: (close: () => void) => ReactNode;
 }) {
@@ -103,9 +92,10 @@ function FilterPopover({
   );
 }
 
-function PopoverFooter({ onClear, disabled }: { onClear: () => void; disabled: boolean }) {
+function PopoverFooter({ onClear, disabled, children }: { onClear: () => void; disabled: boolean; children?: ReactNode }) {
   return (
-    <div className="mt-1 flex items-center justify-end border-t border-line px-1.5 pb-0.5 pt-1.5">
+    <div className="mt-1 flex items-center justify-between gap-2 border-t border-line px-1.5 pb-0.5 pt-1.5">
+      <div>{children}</div>
       <button
         type="button"
         disabled={disabled}
@@ -125,10 +115,7 @@ function OptionRow({ selected, onClick, children }: { selected: boolean; onClick
       role="option"
       aria-selected={selected}
       onClick={onClick}
-      className={cn(
-        "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-[7px] text-left text-[13px] transition-colors hover:bg-muted",
-        selected ? "text-ink-900" : "text-ink-700",
-      )}
+      className={cn("flex w-full items-center gap-2.5 rounded-lg px-2.5 py-[7px] text-left text-[13px] transition-colors hover:bg-muted", selected ? "text-ink-900" : "text-ink-700")}
     >
       <span className="min-w-0 flex-1 truncate">{children}</span>
       {selected && <Check size={14} className="shrink-0 text-brand-600" />}
@@ -136,21 +123,38 @@ function OptionRow({ selected, onClick, children }: { selected: boolean; onClick
   );
 }
 
-const SORT_ICON: Record<SortKey, LucideIcon> = {
+const SORT_ICON: Record<LeadSort, LucideIcon> = {
   newest: ArrowDownWideNarrow,
   oldest: ArrowUpNarrowWide,
   name: ArrowDownAZ,
   preferred: CalendarClock,
+  follow_up: BellRing,
+};
+
+const FOLLOW_UP_LABEL: Record<Exclude<FollowUpFilter, "">, string> = {
+  due: "Due (today or earlier)",
+  overdue: "Overdue",
+  today: "Due today",
+  upcoming: "Upcoming",
 };
 
 function toggleIn<T>(list: T[], v: T): T[] {
   return list.includes(v) ? list.filter((x) => x !== v) : [...list, v];
 }
 
-/* ------------------------------------------------------------ toolbar */
+export function activeFilterCount(f: Filters): number {
+  return (
+    (f.statuses.length ? 1 : 0) +
+    (f.sources.length ? 1 : 0) +
+    (f.assignee ? 1 : 0) +
+    (f.serviceId ? 1 : 0) +
+    (f.followUp ? 1 : 0) +
+    (f.archived ? 1 : 0) +
+    (f.date !== "any" && (f.date !== "custom" || f.from || f.to) ? 1 : 0)
+  );
+}
 
 export function LeadFilters({
-  leads,
   search,
   onSearch,
   filters,
@@ -159,22 +163,22 @@ export function LeadFilters({
   onSort,
   view,
   onView,
+  staff,
+  services,
 }: {
-  leads: readonly Lead[];
   search: string;
   onSearch: (v: string) => void;
-  filters: LeadFilterState;
-  onFilters: (f: LeadFilterState) => void;
-  sort: SortKey;
-  onSort: (s: SortKey) => void;
+  filters: Filters;
+  onFilters: (f: Filters) => void;
+  sort: LeadSort;
+  onSort: (s: LeadSort) => void;
   view: ViewMode;
   onView: (v: ViewMode) => void;
+  staff: StaffDirRow[];
+  services: ServiceRow[];
 }) {
-  const statusCount = (s: LeadStatus) => leads.filter((l) => l.status === s).length;
-  const sourceCount = (s: LeadSource) => leads.filter((l) => l.source === s).length;
-  const set = (patch: Partial<LeadFilterState>) => onFilters({ ...filters, ...patch });
+  const set = (patch: Partial<Filters>) => onFilters({ ...filters, ...patch });
   const anyActive = activeFilterCount(filters) > 0;
-
   const multiLabel = (list: string[]) => (list.length === 0 ? undefined : list.length === 1 ? list[0] : String(list.length));
   const dateActive = filters.date !== "any" && (filters.date !== "custom" || Boolean(filters.from || filters.to));
   const dateValue = !dateActive
@@ -182,19 +186,17 @@ export function LeadFilters({
     : filters.date === "custom"
       ? `${filters.from ? formatDateShort(filters.from) : "…"} – ${filters.to ? formatDateShort(filters.to) : "…"}`
       : DATE_PRESET_LABEL[filters.date];
-  const today = todayISO();
+  const today = istToday();
+  const activeStaff = staff.filter((s) => s.is_active);
+  const assigneeLabel =
+    filters.assignee === "me" ? "Me" : filters.assignee === "none" ? "Unassigned" : filters.assignee ? staff.find((s) => s.id === filters.assignee)?.full_name ?? "1" : undefined;
 
   return (
-    <div className="mb-4 flex flex-col gap-3 lg:flex-row lg:items-center">
-      <SearchInput
-        value={search}
-        onChange={onSearch}
-        placeholder="Search name, phone, email, ID or concern…"
-        className="w-full lg:w-[320px] xl:w-[360px]"
-      />
+    <div className="mb-4 flex flex-col gap-3 xl:flex-row xl:items-center">
+      <SearchInput value={search} onChange={onSearch} placeholder="Search name, phone, email, LD-/APX- ref or concern…" className="w-full xl:w-[320px]" />
 
       <div className="flex flex-wrap items-center gap-2">
-        <FilterPopover label="Status" icon={CircleDot} active={filters.statuses.length > 0} value={multiLabel(filters.statuses)}>
+        <FilterPopover label="Status" icon={CircleDot} active={filters.statuses.length > 0 || filters.archived} value={filters.archived ? "Archived" : multiLabel(filters.statuses.map((s) => LEAD_STATUS_LABEL[s]))}>
           {() => (
             <div role="listbox" aria-multiselectable="true">
               {LEAD_STATUSES.map((s) => (
@@ -206,19 +208,20 @@ export function LeadFilters({
                     label={
                       <span className="flex flex-1 items-center gap-2">
                         <span className={cn("h-[7px] w-[7px] rounded-full", TONE_DOT[LEAD_STATUS_TONE[s]])} />
-                        <span className="flex-1">{s}</span>
-                        <span className="text-[12px] text-ink-400 tabular">{statusCount(s)}</span>
+                        <span className="flex-1">{LEAD_STATUS_LABEL[s]}</span>
                       </span>
                     }
                   />
                 </div>
               ))}
-              <PopoverFooter disabled={!filters.statuses.length} onClear={() => set({ statuses: [] })} />
+              <PopoverFooter disabled={!filters.statuses.length && !filters.archived} onClear={() => set({ statuses: [], archived: false })}>
+                <Checkbox checked={filters.archived} onChange={(v) => set({ archived: v })} label={<span className="text-[12px]">Archived only</span>} className="px-1" />
+              </PopoverFooter>
             </div>
           )}
         </FilterPopover>
 
-        <FilterPopover label="Source" icon={Radio} active={filters.sources.length > 0} value={multiLabel(filters.sources)}>
+        <FilterPopover label="Source" icon={Radio} active={filters.sources.length > 0} value={multiLabel(filters.sources.map((s) => SOURCE_LABEL[s]))}>
           {() => (
             <div role="listbox" aria-multiselectable="true">
               {LEAD_SOURCES.map((s) => (
@@ -230,8 +233,7 @@ export function LeadFilters({
                     label={
                       <span className="flex flex-1 items-center gap-2">
                         <span className={cn("h-[7px] w-[7px] rounded-full", TONE_DOT[SOURCE_TONE[s]])} />
-                        <span className="flex-1">{s}</span>
-                        <span className="text-[12px] text-ink-400 tabular">{sourceCount(s)}</span>
+                        <span className="flex-1">{SOURCE_LABEL[s]}</span>
                       </span>
                     }
                   />
@@ -242,29 +244,93 @@ export function LeadFilters({
           )}
         </FilterPopover>
 
-        <FilterPopover label="Concern" icon={Stethoscope} active={Boolean(filters.concern)} value={filters.concern || undefined} widthClass="sm:w-[280px]">
+        <FilterPopover label="Assigned" icon={UserRound} active={!!filters.assignee} value={assigneeLabel} widthClass="sm:w-[260px]">
           {(close) => (
             <div role="listbox" className="scroll-thin max-h-[340px] overflow-y-auto">
-              <OptionRow
-                selected={!filters.concern}
-                onClick={() => {
-                  set({ concern: "" });
-                  close();
-                }}
-              >
-                All concerns
-              </OptionRow>
-              <div className="my-1 h-px bg-line" />
-              {SERVICES.map((s) => (
+              {[
+                { v: "", l: "Anyone" },
+                { v: "me", l: "Assigned to me" },
+                { v: "none", l: "Unassigned" },
+              ].map((o) => (
                 <OptionRow
-                  key={s}
-                  selected={filters.concern === s}
+                  key={o.v}
+                  selected={filters.assignee === o.v}
                   onClick={() => {
-                    set({ concern: s });
+                    set({ assignee: o.v });
                     close();
                   }}
                 >
-                  {s}
+                  {o.l}
+                </OptionRow>
+              ))}
+              {activeStaff.length > 0 && <div className="my-1 h-px bg-line" />}
+              {activeStaff.map((s) => (
+                <OptionRow
+                  key={s.id}
+                  selected={filters.assignee === s.id}
+                  onClick={() => {
+                    set({ assignee: s.id });
+                    close();
+                  }}
+                >
+                  {s.full_name}
+                </OptionRow>
+              ))}
+            </div>
+          )}
+        </FilterPopover>
+
+        <FilterPopover label="Service" icon={Stethoscope} active={!!filters.serviceId} value={services.find((s) => s.id === filters.serviceId)?.name} widthClass="sm:w-[280px]">
+          {(close) => (
+            <div role="listbox" className="scroll-thin max-h-[340px] overflow-y-auto">
+              <OptionRow
+                selected={!filters.serviceId}
+                onClick={() => {
+                  set({ serviceId: "" });
+                  close();
+                }}
+              >
+                All services
+              </OptionRow>
+              <div className="my-1 h-px bg-line" />
+              {services.map((s) => (
+                <OptionRow
+                  key={s.id}
+                  selected={filters.serviceId === s.id}
+                  onClick={() => {
+                    set({ serviceId: s.id });
+                    close();
+                  }}
+                >
+                  {s.name}
+                </OptionRow>
+              ))}
+            </div>
+          )}
+        </FilterPopover>
+
+        <FilterPopover label="Follow-up" icon={BellRing} active={!!filters.followUp} value={filters.followUp ? FOLLOW_UP_LABEL[filters.followUp] : undefined}>
+          {(close) => (
+            <div role="listbox">
+              <OptionRow
+                selected={!filters.followUp}
+                onClick={() => {
+                  set({ followUp: "" });
+                  close();
+                }}
+              >
+                Any
+              </OptionRow>
+              {(Object.keys(FOLLOW_UP_LABEL) as Exclude<FollowUpFilter, "">[]).map((k) => (
+                <OptionRow
+                  key={k}
+                  selected={filters.followUp === k}
+                  onClick={() => {
+                    set({ followUp: k });
+                    close();
+                  }}
+                >
+                  {FOLLOW_UP_LABEL[k]}
                 </OptionRow>
               ))}
             </div>
@@ -279,9 +345,8 @@ export function LeadFilters({
                   key={p}
                   selected={filters.date === p}
                   onClick={() => {
-                    if (p === "custom") {
-                      set({ date: "custom", from: filters.from || "", to: filters.to || today });
-                    } else {
+                    if (p === "custom") set({ date: "custom", from: filters.from || "", to: filters.to || today });
+                    else {
                       set({ date: p, from: "", to: "" });
                       close();
                     }
@@ -314,7 +379,7 @@ export function LeadFilters({
               animate={{ opacity: 1, x: 0 }}
               exit={{ opacity: 0, x: -4 }}
               transition={{ duration: 0.15 }}
-              onClick={() => onFilters(EMPTY_FILTERS)}
+              onClick={() => onFilters(EMPTY_LEAD_FILTERS)}
               className="inline-flex h-8 items-center gap-1 rounded-lg px-2 text-[12.5px] font-medium text-ink-500 transition-colors hover:bg-ink-900/[0.04] hover:text-ink-900"
             >
               <X size={13} />
@@ -324,7 +389,7 @@ export function LeadFilters({
         </AnimatePresence>
       </div>
 
-      <div className="flex items-center gap-2 lg:ml-auto">
+      <div className="flex items-center gap-2 xl:ml-auto">
         <Menu
           width={200}
           trigger={(open, toggle) => (
@@ -340,7 +405,7 @@ export function LeadFilters({
               {SORT_LABEL[sort]}
             </button>
           )}
-          items={(Object.keys(SORT_LABEL) as SortKey[]).map((k) => ({
+          items={(Object.keys(SORT_LABEL) as LeadSort[]).map((k) => ({
             label: SORT_LABEL[k],
             icon: SORT_ICON[k],
             hint: k === sort ? "✓" : undefined,
@@ -352,7 +417,7 @@ export function LeadFilters({
           ariaLabel="View"
           value={view}
           onChange={onView}
-          className="ml-auto lg:ml-0"
+          className="ml-auto xl:ml-0"
           options={[
             { value: "table", label: "Table", icon: List },
             { value: "board", label: "Board", icon: Columns3 },

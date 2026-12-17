@@ -1,48 +1,15 @@
-import type { AppointmentStatus, LeadSource, LeadStatus, PaymentStatus, ServiceCategory, Tone } from "@/types";
+/* Shared colour vocabulary. Module-specific status → tone maps live next to each module's labels. */
 
 export type BadgeTone = "neutral" | "teal" | "sage" | "champagne" | "navy" | "rose" | "amber" | "sky" | "violet";
 
-export const LEAD_STATUS_TONE: Record<LeadStatus, BadgeTone> = {
-  New: "sky",
-  Contacted: "violet",
-  "Follow-up": "amber",
-  Booked: "teal",
-  Converted: "sage",
-  Lost: "neutral",
-};
+/** Calendar tones a dermatologist can pick (staff.calendar_tone). */
+export type Tone = "teal" | "sage" | "champagne" | "navy" | "rose" | "sky";
+export const TONES: readonly Tone[] = ["teal", "sage", "champagne", "navy", "rose", "sky"] as const;
 
-export const APPOINTMENT_STATUS_TONE: Record<AppointmentStatus, BadgeTone> = {
-  Scheduled: "sky",
-  Confirmed: "teal",
-  "Checked-in": "violet",
-  Completed: "sage",
-  Cancelled: "neutral",
-  "No-show": "rose",
-};
-
-export const PAYMENT_STATUS_TONE: Record<PaymentStatus, BadgeTone> = {
-  Paid: "sage",
-  Pending: "amber",
-  Partial: "champagne",
-  Refunded: "neutral",
-};
-
-export const SOURCE_TONE: Record<LeadSource, BadgeTone> = {
-  Website: "teal",
-  "Walk-in": "champagne",
-  Phone: "navy",
-  WhatsApp: "sage",
-  Instagram: "rose",
-  Referral: "violet",
-  Manual: "neutral",
-};
-
-export const CATEGORY_TONE: Record<ServiceCategory, BadgeTone> = {
-  Skin: "teal",
-  Hair: "champagne",
-  Cosmetic: "rose",
-  Laser: "violet",
-};
+/** Narrow a stored calendar_tone (free text in the DB) to a known tone. */
+export function toTone(value: string | null | undefined): Tone {
+  return (TONES as readonly string[]).includes(value ?? "") ? (value as Tone) : "teal";
+}
 
 /** Calendar/event colour classes for a dermatologist tone. */
 export const TONE_CLASSES: Record<Tone, { bg: string; border: string; text: string; dot: string; soft: string }> = {
@@ -54,7 +21,7 @@ export const TONE_CLASSES: Record<Tone, { bg: string; border: string; text: stri
   sky: { bg: "bg-sky-50", border: "border-sky-500", text: "text-sky-800", dot: "bg-sky-500", soft: "bg-sky-100" },
 };
 
-/** Chart palette (hex) — ordered for categorical series. */
+/** Chart palette (hex), ordered for categorical series. */
 export const CHART = {
   teal: "#0f9f8f",
   tealLight: "#5fd0bf",

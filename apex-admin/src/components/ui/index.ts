@@ -1,7 +1,7 @@
 /* APEX UI kit: import everything from "@/components/ui". Do not fork these; extend via props/className. */
 export { Button, type ButtonProps } from "./Button";
 export { Card, CardHeader, CardBody, Divider } from "./Card";
-export { Badge, LeadStatusBadge, AppointmentStatusBadge, PaymentStatusBadge, SourceBadge } from "./Badge";
+export { Badge } from "./Badge";
 export { Avatar } from "./Avatar";
 export { Input, Textarea, Select, Field, SearchInput, Switch, Checkbox } from "./Form";
 export { Modal, SlideOver, ConfirmDialog, useOverlay } from "./Overlay";

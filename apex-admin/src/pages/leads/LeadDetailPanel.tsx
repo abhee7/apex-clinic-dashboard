@@ -1,35 +1,39 @@
-import { useMemo, type ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import {
+  Archive,
+  BellRing,
   CalendarDays,
   CalendarPlus,
   ChevronDown,
   ChevronRight,
   Clock,
   Globe,
+  Hash,
   Mail,
   MessageCircle,
-  Phone,
-  PhoneCall,
   Pencil,
+  Phone,
   Quote,
   Radio,
   Stethoscope,
-  Trash2,
   UserCheck,
   UserRound,
   Users,
+  XCircle,
 } from "lucide-react";
-import type { Lead } from "@/types";
-import { useData } from "@/data/store";
-import { dermatologistById } from "@/data/selectors";
-import { AppointmentStatusBadge, Avatar, Badge, Button, DetailList, LeadStatusBadge, SlideOver, FloatingMenu } from "@/components/ui";
-import { formatDate, formatPhone, formatTime12, formatWeekday, timeAgo } from "@/lib/utils";
-import { ActionLink, LeadSourceBadge, statusEntries } from "./LeadBits";
-import { LeadActivity } from "./LeadActivity";
-import { leadWhatsappHref, type LeadActions } from "./leadUtils";
+import type { LeadRow, StaffRole } from "@/data/db";
+import { useLead, useLeadAppointments, useUpdateLead } from "@/data/api/leads";
+import type { ServiceRow, StaffDirRow } from "@/data/api/appointments";
+import { Avatar, Badge, Button, DetailList, FloatingMenu, Select, SlideOver, Skeleton, useToast } from "@/components/ui";
+import { errorMessage } from "@/lib/supabase";
+import { formatDate, formatPhone, formatWeekday, timeAgo } from "@/lib/utils";
 import { mailtoHref, telHref } from "@/lib/contact";
-import { byDateTime, toDate } from "@/lib/dates";
+import { AppointmentStatusBadge } from "@/features/appointments/bits";
+import { APPOINTMENT_TYPE_LABEL, doctorName, formatApptTime, istDate } from "@/features/appointments/schedule";
+import { ActionLink, FollowUpChip, LeadSourceBadge, LeadStatusBadge, statusEntries, type LeadActions } from "./LeadBits";
+import { LeadActivity } from "./LeadActivity";
+import { GENDER_LABEL, SOURCE_LABEL, leadAgeText, leadWhatsappHref, serviceName, staffName } from "./leadUtils";
 
 function Section({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
   return (
@@ -44,33 +48,51 @@ function Section({ title, action, children }: { title: string; action?: ReactNod
 }
 
 export function LeadDetailPanel({
-  lead,
-  open,
+  leadId,
   onClose,
   actions,
   clinicName,
+  services,
+  staff,
+  role,
+  today,
 }: {
-  lead: Lead | undefined;
-  open: boolean;
+  leadId: string | null;
   onClose: () => void;
   actions: LeadActions;
   clinicName: string;
+  services: ServiceRow[];
+  staff: StaffDirRow[];
+  role: StaffRole | undefined;
+  today: string;
 }) {
+  const q = useLead(leadId);
+  const last = useRef<LeadRow | null>(null);
+  if (q.data) last.current = q.data;
+  // keep the last record while the panel animates out
+  const shown = leadId ? q.data ?? null : last.current;
+  const open = !!leadId;
+
   return (
     <SlideOver
-      open={open && lead !== undefined}
+      open={open}
       onClose={onClose}
       width={600}
-      label={lead ? `Lead ${lead.name}` : "Lead details"}
-      header={lead ? <PanelHeader lead={lead} actions={actions} /> : null}
+      label={shown ? `Lead ${shown.full_name}` : "Lead details"}
+      header={shown ? <PanelHeader lead={shown} actions={actions} /> : <Skeleton className="h-12 w-60" />}
       footer={
-        lead ? (
+        shown && actions.canWrite ? (
           <>
-            <Button variant="ghost" size="sm" icon={Trash2} onClick={() => actions.remove([lead])}>
-              Delete
+            <Button variant="ghost" size="sm" icon={Archive} onClick={() => actions.archive(shown, !shown.archived_at)}>
+              {shown.archived_at ? "Restore" : "Archive"}
             </Button>
+            {shown.status !== "lost" && shown.status !== "converted" && (
+              <Button variant="ghost" size="sm" icon={XCircle} onClick={() => actions.changeStatus(shown, "lost")}>
+                Mark lost
+              </Button>
+            )}
             <div className="ml-auto flex items-center gap-2">
-              <Button variant="secondary" size="sm" icon={Pencil} onClick={() => actions.edit(lead)}>
+              <Button variant="secondary" size="sm" icon={Pencil} onClick={() => actions.edit(shown)}>
                 Edit lead
               </Button>
             </div>
@@ -78,51 +100,71 @@ export function LeadDetailPanel({
         ) : null
       }
     >
-      {lead ? <PanelBody lead={lead} actions={actions} clinicName={clinicName} /> : <span />}
+      {shown ? (
+        <PanelBody lead={shown} actions={actions} clinicName={clinicName} services={services} staff={staff} role={role} today={today} />
+      ) : (
+        <div className="space-y-4 px-6 py-5">
+          <Skeleton className="h-8 w-full" />
+          <Skeleton className="h-40 w-full rounded-xl" />
+          <Skeleton className="h-24 w-full rounded-xl" />
+        </div>
+      )}
     </SlideOver>
   );
 }
 
-function PanelHeader({ lead, actions }: { lead: Lead; actions: LeadActions }) {
+function PanelHeader({ lead, actions }: { lead: LeadRow; actions: LeadActions }) {
   return (
     <div className="flex items-start gap-4">
-      <Avatar name={lead.name} size="lg" />
+      <Avatar name={lead.full_name} size="lg" />
       <div className="min-w-0 flex-1">
         <h2 tabIndex={-1} data-autofocus className="truncate text-[18px] font-semibold leading-tight tracking-[-0.02em] text-ink-950 outline-none">
-          {lead.name}
+          {lead.full_name}
         </h2>
         <p className="mt-1 flex flex-wrap items-center gap-x-1.5 text-[12.5px] text-ink-500">
-          <span className="font-mono text-[11.5px] text-ink-500">{lead.id}</span>
+          <span className="font-mono text-[11.5px]">{lead.lead_no}</span>
           <span className="text-ink-300">·</span>
-          <span title={formatDate(lead.createdAt)}>Created {timeAgo(lead.createdAt)}</span>
+          <span title={formatDate(istDate(lead.created_at))}>Created {timeAgo(lead.created_at)}</span>
+          {lead.archived_at && (
+            <>
+              <span className="text-ink-300">·</span>
+              <span className="font-medium text-ink-600">Archived</span>
+            </>
+          )}
         </p>
         <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-          <FloatingMenu
-            overlay
-            width={200}
-            label="Change status"
-            entries={[{ kind: "heading", label: "Change status" }, ...statusEntries(lead, actions, { confirmConvert: true })]}
-            trigger={({ open, toggle, ref }) => (
-              <button
-                ref={ref}
-                type="button"
-                onClick={toggle}
-                aria-haspopup="menu"
-                aria-expanded={open}
-                aria-label={`Status: ${lead.status}. Change status`}
-                className="inline-flex items-center gap-0.5 rounded-full transition-opacity hover:opacity-80"
-              >
-                <LeadStatusBadge status={lead.status} />
-                <ChevronDown size={13} className="text-ink-400" />
-              </button>
-            )}
-          />
+          {actions.canWrite && lead.status !== "converted" ? (
+            <FloatingMenu
+              overlay
+              width={220}
+              label="Change status"
+              entries={[{ kind: "heading", label: "Change status" }, ...statusEntries(lead, actions)]}
+              trigger={({ open, toggle, ref }) => (
+                <button
+                  ref={ref}
+                  type="button"
+                  onClick={toggle}
+                  aria-haspopup="menu"
+                  aria-expanded={open}
+                  aria-label="Change status"
+                  className="inline-flex items-center gap-0.5 rounded-full transition-opacity hover:opacity-80"
+                >
+                  <LeadStatusBadge status={lead.status} />
+                  <ChevronDown size={13} className="text-ink-400" />
+                </button>
+              )}
+            />
+          ) : (
+            <LeadStatusBadge status={lead.status} />
+          )}
           <LeadSourceBadge source={lead.source} size="md" />
-          {lead.patientId && (
-            <Badge tone="sage">
-              <UserCheck size={11.5} />
-              {lead.patientId}
-            </Badge>
+          {lead.patient_id && (
+            <button type="button" onClick={() => actions.viewPatient(lead.patient_id as string)}>
+              <Badge tone="sage">
+                <UserCheck size={11.5} />
+                Patient record
+              </Badge>
+            </button>
           )}
         </div>
       </div>
@@ -130,64 +172,130 @@ function PanelHeader({ lead, actions }: { lead: Lead; actions: LeadActions }) {
   );
 }
 
-function PanelBody({ lead, actions, clinicName }: { lead: Lead; actions: LeadActions; clinicName: string }) {
-  const { db } = useData();
+function PanelBody({
+  lead,
+  actions,
+  clinicName,
+  services,
+  staff,
+  role,
+  today,
+}: {
+  lead: LeadRow;
+  actions: LeadActions;
+  clinicName: string;
+  services: ServiceRow[];
+  staff: StaffDirRow[];
+  role: StaffRole | undefined;
+  today: string;
+}) {
   const navigate = useNavigate();
+  const toast = useToast();
+  const update = useUpdateLead();
+  const appts = useLeadAppointments(lead.id, lead.patient_id);
+  const activeStaff = staff.filter((s) => s.is_active || s.id === lead.assigned_to);
 
-  const appointments = useMemo(
-    () =>
-      db.appointments
-        .filter((a) => a.leadId === lead.id || (lead.patientId !== undefined && a.patientId === lead.patientId))
-        .sort((a, b) => byDateTime(b, a)),
-    [db.appointments, lead.id, lead.patientId],
-  );
+  const patch = (p: Partial<LeadRow>, done: string) =>
+    update.mutate(
+      { id: lead.id, patch: p },
+      { onSuccess: () => toast({ title: done, description: lead.full_name }), onError: (e) => toast({ tone: "error", title: errorMessage(e) }) },
+    );
 
   const details = [
-    { label: "Phone", icon: Phone, value: <span className="tabular">{formatPhone(lead.phone)}</span> },
+    { label: "Phone", icon: Phone, value: <span className="tabular">{formatPhone(lead.phone_e164)}</span> },
     { label: "Email", icon: Mail, value: lead.email ? <span title={lead.email}>{lead.email}</span> : undefined },
-    { label: "Age", icon: UserRound, value: lead.age ? `${lead.age} years` : undefined },
-    { label: "Gender", icon: Users, value: lead.gender },
-    { label: "Concern", icon: Stethoscope, value: <span title={lead.concern}>{lead.concern}</span> },
-    { label: "Preferred date", icon: CalendarDays, value: lead.preferredDate ? formatWeekday(lead.preferredDate) + ` ${toDate(lead.preferredDate).getFullYear()}` : undefined },
-    { label: "Preferred time", icon: Clock, value: lead.preferredTime },
-    { label: "Source", icon: Radio, value: lead.source },
-    { label: "Created", icon: CalendarPlus, value: formatDate(lead.createdAt) },
-    {
-      label: "Last contacted",
-      icon: PhoneCall,
-      value: lead.lastContactedAt ? <span title={formatDate(lead.lastContactedAt)}>{timeAgo(lead.lastContactedAt)}</span> : undefined,
-    },
-    ...(lead.websiteRef ? [{ label: "Website reference", icon: Globe, value: <span className="font-mono text-[12.5px]">{lead.websiteRef}</span> }] : []),
+    { label: "Age", icon: UserRound, value: leadAgeText(lead) ?? undefined },
+    { label: "Gender", icon: Users, value: lead.gender ? GENDER_LABEL[lead.gender] : undefined },
+    { label: "Service", icon: Stethoscope, value: serviceName(services, lead.service_id) ?? undefined },
+    { label: "Concern", icon: Stethoscope, value: lead.concern ? <span title={lead.concern}>{lead.concern}</span> : undefined },
+    { label: "Preferred date", icon: CalendarDays, value: lead.preferred_date ? formatWeekday(lead.preferred_date) : undefined },
+    { label: "Preferred time", icon: Clock, value: lead.preferred_time_window ?? undefined },
+    { label: "Source", icon: Radio, value: SOURCE_LABEL[lead.source] + (lead.heard_via ? ` · heard via ${lead.heard_via}` : "") },
+    { label: "Enquiry reference", icon: Hash, value: <span className="font-mono text-[12.5px]">{lead.enquiry_ref}</span> },
+    ...(lead.source_page ? [{ label: "Website page", icon: Globe, value: lead.source_page }] : []),
+    ...(lead.proposed_starts_at
+      ? [{ label: "Proposed time", icon: CalendarPlus, value: `${formatWeekday(istDate(lead.proposed_starts_at))}, ${formatApptTime(lead.proposed_starts_at)}` }]
+      : []),
   ];
 
   return (
     <div className="space-y-7 px-6 py-5">
-      {/* primary actions */}
       <div className="flex flex-wrap items-center gap-2">
-        <ActionLink href={telHref(lead.phone)} icon={Phone}>
+        <ActionLink href={telHref(lead.phone_e164)} icon={Phone}>
           Call
         </ActionLink>
         <ActionLink href={leadWhatsappHref(lead, clinicName)} icon={MessageCircle} external>
           WhatsApp
         </ActionLink>
-        <ActionLink href={lead.email ? mailtoHref(lead.email) : undefined} icon={Mail} disabled={!lead.email} title={lead.email ? undefined : "No email on file"}>
+        <ActionLink href={lead.email ? mailtoHref(lead.email) : undefined} icon={Mail} title={lead.email ? undefined : "No email on file"}>
           Email
         </ActionLink>
-        <Button variant="secondary" size="sm" icon={CalendarPlus} onClick={() => actions.schedule(lead)}>
-          Schedule
-        </Button>
+        {actions.canWrite && lead.status !== "converted" && lead.status !== "lost" && (
+          <Button variant="secondary" size="sm" icon={CalendarPlus} onClick={() => actions.schedule(lead)}>
+            {lead.status === "appointment_requested" ? "Review request" : "Schedule"}
+          </Button>
+        )}
         <div className="sm:ml-auto">
-          {lead.patientId ? (
-            <Button variant="subtle" size="sm" icon={UserRound} onClick={() => actions.viewPatient(lead.patientId as string)}>
+          {lead.patient_id ? (
+            <Button variant="subtle" size="sm" icon={UserRound} onClick={() => actions.viewPatient(lead.patient_id as string)}>
               View patient
             </Button>
           ) : (
-            <Button variant="primary" size="sm" icon={UserCheck} onClick={() => actions.convert(lead)}>
-              Convert to patient
-            </Button>
+            actions.canWrite && (
+              <Button variant="primary" size="sm" icon={UserCheck} onClick={() => actions.convert(lead)}>
+                Convert to patient
+              </Button>
+            )
           )}
         </div>
       </div>
+
+      {lead.status === "lost" && lead.lost_reason && (
+        <div className="rounded-xl bg-muted px-4 py-3 text-[13px] text-ink-700">
+          <span className="font-medium">Lost:</span> {lead.lost_reason}
+        </div>
+      )}
+
+      <Section title="Ownership & follow-up">
+        <div className="grid gap-3 rounded-xl bg-canvas px-4 py-4 ring-1 ring-inset ring-line/80 sm:grid-cols-2">
+          <label className="flex flex-col gap-1.5 text-[11.5px] font-medium text-ink-400">
+            Assigned to
+            {actions.canWrite ? (
+              <Select
+                value={lead.assigned_to ?? ""}
+                onChange={(e) => {
+                  const id = e.target.value || null;
+                  patch({ assigned_to: id }, id ? `Assigned to ${staffName(staff, id) ?? "staff"}` : "Unassigned");
+                }}
+              >
+                <option value="">Unassigned</option>
+                {activeStaff.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.full_name}
+                  </option>
+                ))}
+              </Select>
+            ) : (
+              <span className="text-[13.5px] font-medium text-ink-900">{staffName(staff, lead.assigned_to) ?? "Unassigned"}</span>
+            )}
+          </label>
+          <label className="flex flex-col gap-1.5 text-[11.5px] font-medium text-ink-400">
+            <span className="flex items-center gap-1.5">
+              <BellRing size={12} /> Follow-up date <FollowUpChip lead={lead} today={today} />
+            </span>
+            {actions.canWrite ? (
+              <input
+                type="date"
+                value={lead.follow_up_date ?? ""}
+                onChange={(e) => patch({ follow_up_date: e.target.value || null }, e.target.value ? `Follow-up set for ${formatDate(e.target.value)}` : "Follow-up cleared")}
+                className="h-9 rounded-[10px] bg-white px-3 text-[13.5px] text-ink-900 ring-1 ring-inset ring-line-strong tabular hover:ring-ink-300 focus:outline-none focus:ring-[1.5px] focus:ring-brand-500"
+              />
+            ) : (
+              <span className="text-[13.5px] font-medium text-ink-900">{lead.follow_up_date ? formatDate(lead.follow_up_date) : "Not set"}</span>
+            )}
+          </label>
+        </div>
+      </Section>
 
       <Section title="Details">
         <div className="rounded-xl bg-canvas px-4 py-4 ring-1 ring-inset ring-line/80">
@@ -196,37 +304,37 @@ function PanelBody({ lead, actions, clinicName }: { lead: Lead; actions: LeadAct
       </Section>
 
       {lead.message && (
-        <Section title={lead.source === "Website" ? "Message from the enquiry" : "Message"}>
+        <Section title={lead.source === "website" ? "Message from the enquiry" : "Message"}>
           <figure className="relative rounded-xl bg-champagne-50/60 py-3.5 pl-11 pr-4 ring-1 ring-inset ring-champagne-500/15">
             <Quote size={15} className="absolute left-4 top-4 text-champagne-500" aria-hidden />
             <blockquote className="whitespace-pre-line text-[13.5px] leading-relaxed text-ink-800">{lead.message}</blockquote>
             <figcaption className="mt-2 text-[11.5px] text-ink-400">
-              {lead.name} · {formatDate(lead.createdAt)}
+              {lead.full_name} · {formatDate(istDate(lead.created_at))}
             </figcaption>
           </figure>
         </Section>
       )}
 
       <Section
-        title={`Appointments${appointments.length ? ` · ${appointments.length}` : ""}`}
+        title={`Appointments${appts.data?.length ? ` · ${appts.data.length}` : ""}`}
         action={
-          <Button variant="ghost" size="xs" icon={CalendarPlus} onClick={() => actions.schedule(lead)}>
-            Schedule
-          </Button>
+          actions.canWrite && lead.status !== "converted" && lead.status !== "lost" ? (
+            <Button variant="ghost" size="xs" icon={CalendarPlus} onClick={() => actions.schedule(lead)}>
+              Schedule
+            </Button>
+          ) : undefined
         }
       >
-        {appointments.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-line-strong px-4 py-5 text-center text-[13px] text-ink-500">
-            No appointments yet.{" "}
-            <button type="button" onClick={() => actions.schedule(lead)} className="font-medium text-brand-700 hover:text-brand-800">
-              Schedule a first consultation
-            </button>
-          </div>
+        {appts.isLoading ? (
+          <Skeleton className="h-16 w-full rounded-xl" />
+        ) : !appts.data?.length ? (
+          <div className="rounded-xl border border-dashed border-line-strong px-4 py-5 text-center text-[13px] text-ink-500">No appointments yet.</div>
         ) : (
           <ul className="divide-y divide-line overflow-hidden rounded-xl ring-1 ring-inset ring-line">
-            {appointments.map((a) => {
-              const d = toDate(a.date);
-              const derm = dermatologistById(db, a.dermatologistId);
+            {appts.data.map((a) => {
+              const date = istDate(a.starts_at);
+              const d = new Date(`${date}T00:00:00`);
+              const derm = staffName(staff, a.dermatologist_id);
               return (
                 <li key={a.id}>
                   <button
@@ -237,16 +345,14 @@ function PanelBody({ lead, actions, clinicName }: { lead: Lead; actions: LeadAct
                     <span className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-muted text-center leading-none">
                       <span>
                         <span className="block text-[14px] font-semibold text-ink-900 tabular">{d.getDate()}</span>
-                        <span className="mt-0.5 block text-[10px] font-medium uppercase text-ink-500">
-                          {d.toLocaleString("en-IN", { month: "short" })}
-                        </span>
+                        <span className="mt-0.5 block text-[10px] font-medium uppercase text-ink-500">{d.toLocaleString("en-IN", { month: "short" })}</span>
                       </span>
                     </span>
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate text-[13px] font-medium text-ink-900">{a.type}</span>
+                      <span className="block truncate text-[13px] font-medium text-ink-900">{a.service?.name ?? APPOINTMENT_TYPE_LABEL[a.type]}</span>
                       <span className="block truncate text-[12px] text-ink-500">
-                        {formatWeekday(a.date)} · {formatTime12(a.time)}
-                        {derm ? ` · ${derm.name}` : ""}
+                        {formatWeekday(date)} · {formatApptTime(a.starts_at)}
+                        {derm ? ` · ${doctorName(derm)}` : ""}
                       </span>
                     </span>
                     <AppointmentStatusBadge status={a.status} size="sm" />
@@ -259,8 +365,8 @@ function PanelBody({ lead, actions, clinicName }: { lead: Lead; actions: LeadAct
         )}
       </Section>
 
-      <Section title="Activity">
-        <LeadActivity key={lead.id} lead={lead} />
+      <Section title="Contact history">
+        <LeadActivity key={lead.id} leadId={lead.id} role={role} staff={staff} />
       </Section>
     </div>
   );

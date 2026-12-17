@@ -1,41 +1,65 @@
-/* Leads module: pure helpers, filter model and shared types (no React components). */
-import {
-  ArrowRightLeft,
-  Mail,
-  MessageCircle,
-  PhoneCall,
-  Sparkles,
-  StickyNote,
-  type LucideIcon,
-} from "lucide-react";
-import type { Lead, LeadSource, LeadStatus, NoteKind, Service } from "@/types";
-import type { BadgeTone } from "@/lib/status";
-import { downloadCSV, firstName, formatDate, matchPerson } from "@/lib/utils";
-import { addDaysISO, isoToLocalDate, todayISO } from "@/lib/dates";
+/* Leads module: labels, tones and pure helpers (no React components). */
+import { ArrowRightLeft, Mail, MessageCircle, PhoneCall, Sparkles, StickyNote, type LucideIcon } from "lucide-react";
+import type { Gender, LeadActivityKind, LeadRow, LeadSource, LeadStatus } from "@/data/db";
+import type { ServiceRow, StaffDirRow } from "@/data/api/appointments";
+import type { DatePreset, LeadSort } from "@/data/api/leads";
+import { OPEN_LEAD_STATUSES } from "@/data/api/leads";
+import type { StatusTone } from "@/features/appointments/schedule";
+import { istDate, istToday } from "@/features/appointments/schedule";
+import { downloadCSV, firstName, formatDate } from "@/lib/utils";
 import { whatsappHref } from "@/lib/contact";
 
-/* ------------------------------------------------------------ model */
-
 export type ViewMode = "table" | "board";
-export type SortKey = "newest" | "oldest" | "name" | "preferred";
-export type DatePreset = "any" | "today" | "7d" | "30d" | "month" | "custom";
 
-export interface LeadFilterState {
-  statuses: LeadStatus[];
-  sources: LeadSource[];
-  concern: Service | "";
-  date: DatePreset;
-  from: string; // YYYY-MM-DD, custom range only
-  to: string;
-}
+export const LEAD_STATUS_LABEL: Record<LeadStatus, string> = {
+  new: "New",
+  contacted: "Contacted",
+  interested: "Interested",
+  appointment_requested: "Appt. requested",
+  appointment_scheduled: "Appt. scheduled",
+  converted: "Converted",
+  lost: "Lost",
+};
 
-export const EMPTY_FILTERS: LeadFilterState = { statuses: [], sources: [], concern: "", date: "any", from: "", to: "" };
+export const LEAD_STATUS_TONE: Record<LeadStatus, StatusTone> = {
+  new: "sky",
+  contacted: "violet",
+  interested: "champagne",
+  appointment_requested: "amber",
+  appointment_scheduled: "teal",
+  converted: "sage",
+  lost: "neutral",
+};
 
-export const SORT_LABEL: Record<SortKey, string> = {
+export const SOURCE_LABEL: Record<LeadSource, string> = {
+  website: "Website",
+  walk_in: "Walk-in",
+  phone: "Phone",
+  whatsapp: "WhatsApp",
+  instagram: "Instagram",
+  referral: "Referral",
+  manual: "Manual",
+};
+
+export const SOURCE_TONE: Record<LeadSource, StatusTone> = {
+  website: "teal",
+  walk_in: "champagne",
+  phone: "navy",
+  whatsapp: "sage",
+  instagram: "rose",
+  referral: "violet",
+  manual: "neutral",
+};
+
+export const GENDER_LABEL: Record<Gender, string> = { female: "Female", male: "Male", other: "Other", prefer_not_to_say: "Prefer not to say" };
+export const GENDER_SHORT: Record<Gender, string> = { female: "F", male: "M", other: "Other", prefer_not_to_say: "" };
+
+export const SORT_LABEL: Record<LeadSort, string> = {
   newest: "Newest first",
   oldest: "Oldest first",
   name: "Name (A–Z)",
   preferred: "Preferred date",
+  follow_up: "Follow-up date",
 };
 
 export const DATE_PRESET_LABEL: Record<DatePreset, string> = {
@@ -47,114 +71,10 @@ export const DATE_PRESET_LABEL: Record<DatePreset, string> = {
   custom: "Custom range",
 };
 
-export function activeFilterCount(f: LeadFilterState): number {
-  return (
-    (f.statuses.length ? 1 : 0) +
-    (f.sources.length ? 1 : 0) +
-    (f.concern ? 1 : 0) +
-    (f.date !== "any" && (f.date !== "custom" || f.from || f.to) ? 1 : 0)
-  );
-}
+export const LOST_REASONS = ["Not reachable", "Price too high", "Chose another clinic", "Not interested any more", "Duplicate enquiry", "Out of area"];
 
-/** Every action a lead row, card or panel can trigger; implemented once by LeadsPage. */
-export interface LeadActions {
-  open(id: string): void;
-  edit(lead: Lead): void;
-  schedule(lead: Lead): void;
-  /** Asks for confirmation, then converts. */
-  convert(lead: Lead): void;
-  /** "Converted" converts immediately unless confirmConvert is set. */
-  changeStatus(lead: Lead, status: LeadStatus, opts?: { confirmConvert?: boolean }): void;
-  /** Asks for confirmation, then deletes. */
-  remove(leads: Lead[]): void;
-  viewPatient(patientId: string): void;
-}
-
-/* ------------------------------------------------------------ dates */
-
-export function dateBounds(f: LeadFilterState, now: Date = new Date()): { from?: string; to?: string } {
-  const today = todayISO(now);
-  switch (f.date) {
-    case "today":
-      return { from: today, to: today };
-    case "7d":
-      return { from: addDaysISO(today, -6), to: today };
-    case "30d":
-      return { from: addDaysISO(today, -29), to: today };
-    case "month":
-      return { from: todayISO(new Date(now.getFullYear(), now.getMonth(), 1)), to: today };
-    case "custom": {
-      const a = f.from || undefined;
-      const b = f.to || undefined;
-      if (a && b && a > b) return { from: b, to: a };
-      return { from: a, to: b };
-    }
-    case "any":
-      return {};
-  }
-}
-
-/** Rolling windows (same as the Overview "New enquiries" KPI): last 7×24h vs the 7×24h before that. */
-export function weekCounts(leads: readonly Lead[], now: Date = new Date()): { thisWeek: number; lastWeek: number } {
-  const WEEK_MS = 7 * 86_400_000;
-  const nowMs = now.getTime();
-  let thisWeek = 0;
-  let lastWeek = 0;
-  for (const l of leads) {
-    const t = new Date(l.createdAt).getTime();
-    if (t > nowMs - WEEK_MS && t <= nowMs) thisWeek++;
-    else if (t > nowMs - 2 * WEEK_MS && t <= nowMs - WEEK_MS) lastWeek++;
-  }
-  return { thisWeek, lastWeek };
-}
-
-/* ------------------------------------------------------- filtering */
-
-export function matchesSearch(l: Lead, query: string): boolean {
-  return matchPerson(query, l.phone, [l.name, l.id, l.email, l.concern, l.websiteRef]);
-}
-
-export function filterLeads(leads: readonly Lead[], f: LeadFilterState, query: string, now: Date = new Date()): Lead[] {
-  const { from, to } = dateBounds(f, now);
-  const statuses = f.statuses.length ? new Set(f.statuses) : null;
-  const sources = f.sources.length ? new Set(f.sources) : null;
-  return leads.filter((l) => {
-    if (statuses && !statuses.has(l.status)) return false;
-    if (sources && !sources.has(l.source)) return false;
-    if (f.concern && l.concern !== f.concern) return false;
-    if (from || to) {
-      const d = isoToLocalDate(l.createdAt);
-      if (from && d < from) return false;
-      if (to && d > to) return false;
-    }
-    return matchesSearch(l, query);
-  });
-}
-
-export function sortLeads(leads: readonly Lead[], sort: SortKey): Lead[] {
-  const out = [...leads];
-  const newest = (a: Lead, b: Lead) => b.createdAt.localeCompare(a.createdAt);
-  switch (sort) {
-    case "newest":
-      return out.sort(newest);
-    case "oldest":
-      return out.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-    case "name":
-      return out.sort((a, b) => a.name.localeCompare(b.name, "en-IN", { sensitivity: "base" }) || newest(a, b));
-    case "preferred":
-      return out.sort((a, b) => {
-        if (a.preferredDate && b.preferredDate) return a.preferredDate.localeCompare(b.preferredDate) || newest(a, b);
-        if (a.preferredDate) return -1;
-        if (b.preferredDate) return 1;
-        return newest(a, b);
-      });
-  }
-}
-
-/* ------------------------------------------------------ presentation */
-
-/** Solid dot colour per badge tone (status columns, pipeline strip). */
-export const TONE_DOT: Record<BadgeTone, string> = {
+/** Solid dot colour per tone (status columns, pipeline strip). */
+export const TONE_DOT: Record<StatusTone, string> = {
   neutral: "bg-ink-400",
   teal: "bg-brand-500",
   sage: "bg-sage-500",
@@ -166,65 +86,110 @@ export const TONE_DOT: Record<BadgeTone, string> = {
   violet: "bg-violet-500",
 };
 
-export const NOTE_META: Record<NoteKind, { icon: LucideIcon; label: string; cls: string }> = {
+export const ACTIVITY_META: Record<LeadActivityKind, { icon: LucideIcon; label: string; cls: string }> = {
   note: { icon: StickyNote, label: "Note", cls: "bg-champagne-50 text-champagne-700 ring-champagne-500/20" },
   call: { icon: PhoneCall, label: "Call", cls: "bg-indigo-50 text-navy-700 ring-navy-600/10" },
   whatsapp: { icon: MessageCircle, label: "WhatsApp", cls: "bg-sage-50 text-sage-700 ring-sage-600/15" },
   email: { icon: Mail, label: "Email", cls: "bg-sky-50 text-sky-700 ring-sky-600/15" },
-  status: { icon: ArrowRightLeft, label: "Status", cls: "bg-violet-50 text-violet-700 ring-violet-600/12" },
+  status_change: { icon: ArrowRightLeft, label: "Status", cls: "bg-violet-50 text-violet-700 ring-violet-600/12" },
   system: { icon: Sparkles, label: "System", cls: "bg-brand-50 text-brand-700 ring-brand-600/15" },
 };
 
-/** WhatsApp link with a friendly first reply to the enquiry. */
-export function leadWhatsappHref(lead: Lead, clinicName = "APEX Speciality Clinic"): string {
-  const text =
-    `Hello ${firstName(lead.name)}, this is ${clinicName}, Pune. ` +
-    `Thank you for your enquiry about ${lead.concern.toLowerCase()}. ` +
-    `We would be happy to help you book a consultation with our dermatologist. ` +
-    `Please let us know a day and time that suits you.`;
-  return whatsappHref(lead.phone, text);
+/** "Status changed from new to contacted" → readable labels. */
+export function prettyActivity(body: string): string {
+  return body.replace(/\b(new|contacted|interested|appointment_requested|appointment_scheduled|converted|lost)\b/g, (m) => LEAD_STATUS_LABEL[m as LeadStatus] ?? m);
 }
 
-export function exportLeadsCSV(leads: readonly Lead[]): void {
+export const isOpenLead = (l: Pick<LeadRow, "status">) => OPEN_LEAD_STATUSES.includes(l.status);
+
+/** "overdue" | "today" | "upcoming" | null for the lead's follow-up date. */
+export function followUpState(l: Pick<LeadRow, "status" | "follow_up_date">, today = istToday()): "overdue" | "today" | "upcoming" | null {
+  if (!l.follow_up_date || !isOpenLead(l)) return null;
+  if (l.follow_up_date < today) return "overdue";
+  if (l.follow_up_date === today) return "today";
+  return "upcoming";
+}
+
+export function leadAgeText(l: Pick<LeadRow, "age_years" | "date_of_birth">): string | null {
+  if (l.date_of_birth) {
+    const dob = new Date(`${l.date_of_birth}T00:00:00+05:30`);
+    const now = new Date();
+    let age = now.getFullYear() - dob.getFullYear();
+    const m = now.getMonth() - dob.getMonth();
+    if (m < 0 || (m === 0 && now.getDate() < dob.getDate())) age--;
+    return age >= 0 ? `${age} yrs` : null;
+  }
+  return l.age_years != null ? `${l.age_years} yrs` : null;
+}
+
+export function serviceName(services: readonly ServiceRow[] | undefined, id: string | null): string | null {
+  if (!id) return null;
+  return services?.find((s) => s.id === id)?.name ?? null;
+}
+
+export function staffName(staff: readonly StaffDirRow[] | undefined, id: string | null): string | null {
+  if (!id) return null;
+  return staff?.find((s) => s.id === id)?.full_name ?? null;
+}
+
+/** What the lead is about: concern, else service name. */
+export function leadTopic(l: Pick<LeadRow, "concern" | "service_id">, services?: readonly ServiceRow[]): string {
+  return l.concern || serviceName(services, l.service_id) || "General enquiry";
+}
+
+/** WhatsApp link with a friendly first reply to the enquiry. */
+export function leadWhatsappHref(l: Pick<LeadRow, "full_name" | "phone_e164" | "concern">, clinicName: string): string {
+  const text =
+    `Hello ${firstName(l.full_name)}, this is ${clinicName}. ` +
+    `Thank you for your enquiry${l.concern ? ` about ${l.concern.toLowerCase()}` : ""}. ` +
+    `We'd be happy to help you book a consultation with our dermatologist. Please let us know a day and time that suits you.`;
+  return whatsappHref(l.phone_e164, text);
+}
+
+export function exportLeadsCSV(rows: readonly LeadRow[], services: readonly ServiceRow[] | undefined, staff: readonly StaffDirRow[] | undefined): string {
   const header = [
-    "Lead ID",
+    "Lead no.",
+    "Enquiry ref",
     "Name",
     "Phone",
     "Email",
+    "Date of birth",
     "Age",
     "Gender",
+    "Service",
     "Concern",
     "Source",
     "Status",
+    "Lost reason",
     "Preferred date",
     "Preferred time",
+    "Assigned to",
+    "Follow-up date",
     "Created",
-    "Last contacted",
-    "Website ref",
-    "Patient ID",
     "Message",
   ];
-  const rows = leads.map((l) => [
-    l.id,
-    l.name,
-    `+91 ${l.phone}`,
+  const body = rows.map((l) => [
+    l.lead_no,
+    l.enquiry_ref,
+    l.full_name,
+    l.phone_e164,
     l.email,
-    l.age,
-    l.gender,
+    l.date_of_birth ?? "",
+    l.age_years ?? "",
+    l.gender ? GENDER_LABEL[l.gender] : "",
+    serviceName(services, l.service_id) ?? "",
     l.concern,
-    l.source,
-    l.status,
-    l.preferredDate ? formatDate(l.preferredDate) : "",
-    l.preferredTime,
-    formatDate(l.createdAt),
-    l.lastContactedAt ? formatDate(l.lastContactedAt) : "",
-    l.websiteRef,
-    l.patientId,
+    SOURCE_LABEL[l.source],
+    LEAD_STATUS_LABEL[l.status],
+    l.lost_reason,
+    l.preferred_date ?? "",
+    l.preferred_time_window ?? "",
+    staffName(staff, l.assigned_to) ?? "",
+    l.follow_up_date ?? "",
+    `${formatDate(istDate(l.created_at))}`,
     l.message,
   ]);
-  downloadCSV(`apex-leads-${todayISO()}.csv`, [header, ...rows]);
-}
-
-export function genderShort(g: Lead["gender"]): string | undefined {
-  return g === "Female" ? "F" : g === "Male" ? "M" : g === "Other" ? "Other" : undefined;
+  const name = `apex-leads-${istToday()}.csv`;
+  downloadCSV(name, [header, ...body]);
+  return name;
 }

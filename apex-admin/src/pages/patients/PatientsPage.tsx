@@ -1,16 +1,13 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useCallback, useEffect, useState } from "react";
 import { motion } from "framer-motion";
-import { Activity, CalendarClock, Download, LayoutGrid, List, Repeat, SearchX, UserPlus, Users } from "lucide-react";
-import { useData } from "@/data/store";
-import { patientById } from "@/data/selectors";
+import { CalendarDays, Copy, LayoutGrid, List, SearchX, UserPlus, Users, UserX } from "lucide-react";
 import {
   Avatar,
   Badge,
   Button,
   Card,
-  clampPage,
   EmptyState,
+  Input,
   KpiCard,
   PAGE_SIZE,
   PageHeader,
@@ -24,191 +21,163 @@ import {
   Td,
   Th,
   Tr,
-  useToast,
 } from "@/components/ui";
-import { useDebounced, useDeepLink, useMediaQuery, usePersistentState, useSimulatedLoading } from "@/lib/hooks";
-import { CATEGORY_TONE, CHART } from "@/lib/status";
-import { cn, downloadCSV, formatDate, formatDateShort, formatINR, formatNumber, formatPercent, formatPhone, formatTime12, timeAgo } from "@/lib/utils";
-import { GENDERS, type Gender, type Patient, type ServiceCategory } from "@/types";
-import { PatientFormModal } from "./PatientFormModal";
-import { PatientProfile } from "./PatientProfile";
-import { ageGender, buildPatientRows, matchesQuery, patientSummary, SORT_OPTIONS, sortRows, type PatientRow, type PatientSort } from "./patientData";
-import { isoToLocalDate, todayISO } from "@/lib/dates";
+import { useAuth } from "@/auth";
+import { errorMessage } from "@/lib/supabase";
+import { useDebounced, useDeepLink, useMediaQuery, usePersistentState } from "@/lib/hooks";
+import { formatNumber } from "@/lib/utils";
+import type { Gender, PatientRow, PatientStatus } from "@/data/db";
+import { PATIENT_SORTS, usePatientList, usePatientSummary, type PatientListRow, type PatientSort } from "@/data/api/patients";
+import {
+  ageGender,
+  clinicDate,
+  formatE164,
+  GENDER_LABEL,
+  GENDERS,
+  PATIENT_STATUS_LABEL,
+  PATIENT_STATUS_TONE,
+  SOURCE_LABEL,
+} from "@/features/patients/format";
+import { PatientFormModal } from "@/features/patients/PatientFormModal";
+import { PatientProfile, PROFILE_TABS, type ProfileTab } from "@/features/patients/PatientProfile";
+import { DuplicateReviewModal } from "@/features/patients/DuplicateReviewModal";
 
 type View = "table" | "cards";
-type CategoryFilter = "all" | ServiceCategory;
-const CATEGORIES: ServiceCategory[] = ["Skin", "Hair", "Cosmetic", "Laser"];
+type StatusFilter = PatientStatus | "all";
+
+const REGISTER_ROLES = ["owner", "admin", "receptionist"];
 
 export default function PatientsPage() {
-  const { db } = useData();
-  const toast = useToast();
-  const loading = useSimulatedLoading();
+  const { role } = useAuth();
   const isMobile = useMediaQuery("(max-width: 767px)");
-  const [params, setParams] = useSearchParams();
-  const { isNew, id, clear } = useDeepLink();
+  const { params, isNew, id, clear, set } = useDeepLink();
+  const canRegister = !!role && REGISTER_ROLES.includes(role);
+  const isAdmin = role === "owner" || role === "admin";
 
-  const [view, setView] = usePersistentState<View>("apex.crm.patients.view", "table");
+  const [view, setView] = usePersistentState<View>("apex.patients.view", "table");
   const [q, setQ] = useState("");
-  const dq = useDebounced(q);
-  const [category, setCategory] = useState<CategoryFilter>("all");
-  const [gender, setGender] = useState<"all" | Gender>("all");
-  const [sort, setSort] = useState<PatientSort>("lastVisit");
+  const dq = useDebounced(q, 300);
+  const [status, setStatus] = useState<StatusFilter>("active");
+  const [gender, setGender] = useState<Gender | "all">("all");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const [sort, setSort] = useState<PatientSort>("newest");
   const [page, setPage] = useState(1);
-  const [editing, setEditing] = useState<Patient | null>(null);
-  const created = useRef<string | null>(null);
+  const [editing, setEditing] = useState<PatientRow | null>(null);
+  const [dupOpen, setDupOpen] = useState(false);
 
-  /* ---------------- deep links ---------------- */
-  const selected = id ? patientById(db, id) : undefined;
-  useEffect(() => {
-    if (loading || !id || selected) return;
-    toast({ tone: "error", title: "Patient not found", description: `${id} may have been removed.` });
-    clear("id");
-  }, [loading, id, selected, toast, clear]);
+  useEffect(() => setPage(1), [dq, status, gender, from, to, sort]);
 
-  const openProfile = (pid: string) => {
-    const next = new URLSearchParams(params);
-    next.set("id", pid);
-    setParams(next);
-  };
-  const openCreate = () => {
-    const next = new URLSearchParams(params);
-    next.set("new", "1");
-    setParams(next, { replace: true });
-  };
+  const list = usePatientList({ q: dq, status, gender, from, to, sort, page, pageSize: PAGE_SIZE });
+  const summary = usePatientSummary();
+  const rows = list.data?.rows ?? [];
+  const total = list.data?.total ?? 0;
 
-  /* ---------------- data ---------------- */
-  const allRows = useMemo(() => buildPatientRows(db), [db]);
-  const summary = useMemo(() => patientSummary(db, allRows), [db, allRows]);
+  const tabParam = params.get("tab") as ProfileTab | null;
+  const tab: ProfileTab = tabParam && PROFILE_TABS.includes(tabParam) ? tabParam : "overview";
 
-  const categoryCounts = useMemo(() => {
-    const c: Record<CategoryFilter, number> = { all: allRows.length, Skin: 0, Hair: 0, Cosmetic: 0, Laser: 0 };
-    for (const r of allRows) c[r.category]++;
-    return c;
-  }, [allRows]);
+  const openProfile = useCallback(
+    (pid: string) => {
+      set("tab", null);
+      set("id", pid);
+    },
+    [set],
+  );
+  const closeProfile = useCallback(() => clear("id", "tab"), [clear]);
 
-  const rows = useMemo(() => {
-    const list = allRows.filter(
-      (r) => (category === "all" || r.category === category) && (gender === "all" || r.patient.gender === gender) && matchesQuery(r.patient, dq),
-    );
-    return sortRows(list, sort);
-  }, [allRows, category, gender, dq, sort]);
-
-  useEffect(() => setPage(1), [dq, category, gender, sort]);
-  const safePage = clampPage(page, rows.length);
-  const pageRows = rows.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
-  const filtered = dq.trim() !== "" || category !== "all" || gender !== "all";
+  const filtered = dq.trim() !== "" || status !== "active" || gender !== "all" || !!from || !!to;
   const resetFilters = () => {
     setQ("");
-    setCategory("all");
+    setStatus("active");
     setGender("all");
+    setFrom("");
+    setTo("");
   };
   const effectiveView: View = isMobile ? "cards" : view;
-
-  const exportCSV = () => {
-    downloadCSV(`apex-patients-${todayISO()}.csv`, [
-      ["Patient ID", "Name", "Mobile", "Email", "Age", "Gender", "Primary concern", "Category", "Previous treatments", "Visits", "Last consultation", "Next appointment", "Outstanding", "Source", "Registered"],
-      ...rows.map((r) => [
-        r.patient.id,
-        r.patient.name,
-        formatPhone(r.patient.phone),
-        r.patient.email,
-        r.patient.age,
-        r.patient.gender,
-        r.patient.concern,
-        r.category,
-        r.patient.treatments.join("; "),
-        r.visits,
-        r.lastConsultation,
-        r.next ? `${r.next.date} ${r.next.time}` : "",
-        r.outstanding,
-        r.patient.source,
-        isoToLocalDate(r.patient.registeredAt),
-      ]),
-    ]);
-    toast({ title: "Patients exported", description: `${formatNumber(rows.length)} records downloaded as CSV.` });
-  };
+  const s = summary.data;
+  const newChange = s && s.newPrevPeriod ? ((s.newThisMonth - s.newPrevPeriod) / s.newPrevPeriod) * 100 : null;
 
   return (
     <>
       <PageHeader
         eyebrow="Directory"
         title="Patients"
-        description="Everyone who has consulted at the clinic, their concerns, visits and balances."
+        description="Everyone registered at the clinic: contact details, visits, clinical records, billing and documents."
         actions={
           <>
-            <Button variant="secondary" icon={Download} onClick={exportCSV} disabled={!rows.length}>
-              Export CSV
-            </Button>
-            <Button variant="primary" icon={UserPlus} onClick={openCreate}>
-              Add patient
-            </Button>
+            {isAdmin && (
+              <Button variant="secondary" icon={Copy} onClick={() => setDupOpen(true)}>
+                Duplicate review
+                {s?.duplicateGroups ? <Badge tone="violet" size="sm">{s.duplicateGroups}</Badge> : null}
+              </Button>
+            )}
+            {canRegister && (
+              <Button variant="primary" icon={UserPlus} onClick={() => set("new", "1")}>
+                Register patient
+              </Button>
+            )}
           </>
         }
       />
 
-      {/* Summary strip */}
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4 xl:gap-5">
-        {loading ? (
+        {summary.isLoading || !s ? (
           Array.from({ length: 4 }).map((_, i) => <Skeleton key={i} className="h-[124px] rounded-2xl" />)
         ) : (
           <>
-            <KpiCard label="Total patients" value={formatNumber(summary.total)} icon={Users} change={summary.totalChange} spark={summary.totalSpark} sparkColor={CHART.teal} caption="vs 30 days ago" />
+            <KpiCard label="Active patients" value={formatNumber(s.active)} icon={Users} caption="currently active" />
             <KpiCard
               label="New this month"
-              value={formatNumber(summary.newThisMonth)}
+              value={formatNumber(s.newThisMonth)}
               icon={UserPlus}
               accent="champagne"
-              change={summary.newChange}
-              spark={summary.newSpark}
-              sparkColor={CHART.champagne}
-              caption="vs same period last month"
+              change={newChange}
+              caption="vs same days last month"
               delay={0.05}
             />
-            <KpiCard
-              label="Returning rate"
-              value={formatPercent(summary.returningRate, 0)}
-              icon={Repeat}
-              accent="sage"
-              spark={summary.returningSpark}
-              sparkColor={CHART.sage}
-              caption="2+ visits, of patients seen"
-              delay={0.1}
-            />
-            <KpiCard
-              label="Avg visits per patient"
-              value={summary.avgVisits.toFixed(1)}
-              icon={Activity}
-              accent="navy"
-              caption="completed consultations"
-              delay={0.15}
-            />
+            <KpiCard label="Registered today" value={formatNumber(s.today)} icon={CalendarDays} accent="sage" caption="clinic day (IST)" delay={0.1} />
+            {isAdmin ? (
+              <KpiCard
+                label="Possible duplicates"
+                value={formatNumber(s.duplicateGroups ?? 0)}
+                icon={Copy}
+                accent="navy"
+                caption="shared mobile numbers"
+                onClick={() => setDupOpen(true)}
+                delay={0.15}
+              />
+            ) : (
+              <KpiCard label="Inactive records" value={formatNumber(s.inactive)} icon={UserX} accent="navy" caption="kept for history" delay={0.15} />
+            )}
           </>
         )}
       </div>
 
-      {/* Toolbar */}
-      <div className="mt-6 flex flex-col gap-3 lg:flex-row lg:items-center">
-        <SearchInput value={q} onChange={setQ} placeholder="Search name, phone, email or ID" className="w-full lg:w-[300px]" />
-        <div className="scroll-thin -mx-1 max-w-full overflow-x-auto px-1">
-          <Segmented<CategoryFilter>
-            ariaLabel="Filter by concern category"
-            size="sm"
-            value={category}
-            onChange={setCategory}
-            options={[{ value: "all", label: "All", count: categoryCounts.all }, ...CATEGORIES.map((c) => ({ value: c, label: c, count: categoryCounts[c] }))]}
-          />
-        </div>
-        <div className="flex flex-wrap items-center gap-2 lg:ml-auto">
-          <Select aria-label="Filter by gender" value={gender} onChange={(e) => setGender(e.target.value as "all" | Gender)} className="h-8 w-[136px] text-[13px]">
+      <div className="mt-6 flex flex-col gap-3 xl:flex-row xl:items-center">
+        <SearchInput value={q} onChange={setQ} placeholder="Search name, phone, email or patient no." className="w-full xl:w-[320px]" />
+        <div className="flex flex-wrap items-center gap-2 xl:ml-auto">
+          <Select aria-label="Filter by status" value={status} onChange={(e) => setStatus(e.target.value as StatusFilter)} className="h-8 w-[132px] text-[13px]">
+            <option value="active">Active</option>
+            <option value="inactive">Inactive</option>
+            {isAdmin && <option value="merged">Merged</option>}
+            <option value="all">All statuses</option>
+          </Select>
+          <Select aria-label="Filter by gender" value={gender} onChange={(e) => setGender(e.target.value as Gender | "all")} className="h-8 w-[140px] text-[13px]">
             <option value="all">All genders</option>
             {GENDERS.map((g) => (
               <option key={g} value={g}>
-                {g}
+                {GENDER_LABEL[g]}
               </option>
             ))}
           </Select>
-          <Select aria-label="Sort patients" value={sort} onChange={(e) => setSort(e.target.value as PatientSort)} className="h-8 w-[160px] text-[13px]">
-            {SORT_OPTIONS.map((o) => (
+          <div className="flex items-center gap-1.5 text-[12.5px] text-ink-500">
+            <span className="hidden sm:inline">Registered</span>
+            <Input type="date" aria-label="Registered from" value={from} max={to || undefined} onChange={(e) => setFrom(e.target.value)} className="h-8 w-[140px] text-[13px]" />
+            <span>–</span>
+            <Input type="date" aria-label="Registered to" value={to} min={from || undefined} onChange={(e) => setTo(e.target.value)} className="h-8 w-[140px] text-[13px]" />
+          </div>
+          <Select aria-label="Sort patients" value={sort} onChange={(e) => setSort(e.target.value as PatientSort)} className="h-8 w-[156px] text-[13px]">
+            {PATIENT_SORTS.map((o) => (
               <option key={o.value} value={o.value}>
                 Sort: {o.label}
               </option>
@@ -233,77 +202,90 @@ export default function PatientsPage() {
         </div>
       </div>
 
-      {/* Results */}
       <div className="mt-4">
-        {loading ? (
+        {list.isLoading ? (
           <Card className="overflow-hidden">
-            <SkeletonTable rows={9} cols={7} />
+            <SkeletonTable rows={9} cols={6} />
+          </Card>
+        ) : list.isError ? (
+          <Card>
+            <EmptyState
+              icon={SearchX}
+              title="Couldn't load patients"
+              description={errorMessage(list.error)}
+              action={
+                <Button size="sm" onClick={() => void list.refetch()}>
+                  Try again
+                </Button>
+              }
+            />
           </Card>
         ) : rows.length === 0 ? (
           <Card>
             <EmptyState
               icon={filtered ? SearchX : Users}
               title={filtered ? "No patients match" : "No patients yet"}
-              description={filtered ? "Try another name, number or concern category." : "Add your first patient or convert a lead to build the directory."}
+              description={filtered ? "Try another name, number or filter." : "Register your first patient, or convert an enquiry from Leads."}
               action={
                 filtered ? (
                   <Button variant="secondary" size="sm" onClick={resetFilters}>
                     Clear filters
                   </Button>
-                ) : (
-                  <Button variant="primary" size="sm" icon={UserPlus} onClick={openCreate}>
-                    Add patient
+                ) : canRegister ? (
+                  <Button variant="primary" size="sm" icon={UserPlus} onClick={() => set("new", "1")}>
+                    Register patient
                   </Button>
-                )
+                ) : undefined
               }
             />
           </Card>
         ) : effectiveView === "table" ? (
-          <Card className="overflow-hidden">
-            <PatientTable rows={pageRows} selectedId={selected?.id} onOpen={openProfile} />
-            <Pagination page={safePage} total={rows.length} onChange={setPage} noun="patients" />
+          <Card className={list.isFetching ? "overflow-hidden opacity-80 transition-opacity" : "overflow-hidden"}>
+            <PatientTable rows={rows} selectedId={id ?? undefined} onOpen={openProfile} />
+            <Pagination page={page} total={total} onChange={setPage} noun="patients" />
           </Card>
         ) : (
           <>
             <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
-              {pageRows.map((r, i) => (
-                <PatientCard key={r.patient.id} row={r} index={i} onOpen={openProfile} />
+              {rows.map((r, i) => (
+                <PatientCard key={r.id} row={r} index={i} onOpen={openProfile} />
               ))}
             </div>
             <Card className="mt-4 overflow-hidden">
-              <Pagination page={safePage} total={rows.length} onChange={setPage} noun="patients" className="border-t-0" />
+              <Pagination page={page} total={total} onChange={setPage} noun="patients" className="border-t-0" />
             </Card>
           </>
         )}
       </div>
 
-      <PatientProfile patient={selected} onClose={() => clear("id")} onEdit={(p) => setEditing(p)} />
+      <PatientProfile
+        patientId={id}
+        tab={tab}
+        onTabChange={(t) => set("tab", t === "overview" ? null : t)}
+        onClose={closeProfile}
+        onEdit={(p) => setEditing(p)}
+        onOpenPatient={openProfile}
+      />
       <PatientFormModal
-        open={isNew || Boolean(editing)}
-        patient={editing ?? undefined}
+        open={(isNew && canRegister) || Boolean(editing)}
+        patient={editing}
         onClose={() => {
           setEditing(null);
-          const createdId = created.current;
-          created.current = null;
-          if (createdId) {
-            // open the new patient's profile in the same URL update that closes the form
-            const next = new URLSearchParams(params);
-            next.delete("new");
-            next.set("id", createdId);
-            setParams(next, { replace: true });
-          } else if (isNew) clear("new");
+          if (isNew) clear("new");
         }}
-        onSaved={(p) => {
-          if (!editing) created.current = p.id;
+        onSaved={(p, created) => {
+          if (created) openProfile(p.id);
         }}
+        onOpenPatient={openProfile}
       />
+      {isAdmin && <DuplicateReviewModal open={dupOpen} onClose={() => setDupOpen(false)} onOpenPatient={(pid) => { setDupOpen(false); openProfile(pid); }} />}
     </>
   );
 }
 
 /* ------------------------------------------------------------------ table */
 
-function PatientTable({ rows, selectedId, onOpen }: { rows: PatientRow[]; selectedId?: string; onOpen: (id: string) => void }) {
+function PatientTable({ rows, selectedId, onOpen }: { rows: PatientListRow[]; selectedId?: string; onOpen: (id: string) => void }) {
   return (
     <Table>
       <thead>
@@ -311,75 +293,46 @@ function PatientTable({ rows, selectedId, onOpen }: { rows: PatientRow[]; select
           <Th>Patient</Th>
           <Th>Contact</Th>
           <Th>Age · Gender</Th>
-          <Th>Primary concern</Th>
-          <Th className="text-right">Visits</Th>
-          <Th>Last consultation</Th>
-          <Th>Next appointment</Th>
-          <Th className="text-right">Outstanding</Th>
+          <Th>City</Th>
+          <Th>Source</Th>
+          <Th>Status</Th>
           <Th>Registered</Th>
         </tr>
       </thead>
       <tbody>
-        {rows.map((r) => {
-          const p = r.patient;
-          return (
-            <Tr
-              key={p.id}
-              onClick={() => onOpen(p.id)}
-              selected={selectedId === p.id}
-              tabIndex={0}
-              onKeyDown={(e) => e.key === "Enter" && onOpen(p.id)}
-              aria-label={`Open ${p.name}`}
-            >
-              <Td>
-                <div className="flex min-w-[180px] items-center gap-3">
-                  <Avatar name={p.name} size="sm" />
-                  <div className="min-w-0">
-                    <p className="truncate font-medium text-ink-900">{p.name}</p>
-                    <p className="font-mono text-[11.5px] text-ink-400">{p.id}</p>
-                  </div>
+        {rows.map((p) => (
+          <Tr
+            key={p.id}
+            onClick={() => onOpen(p.id)}
+            selected={selectedId === p.id}
+            tabIndex={0}
+            onKeyDown={(e) => e.key === "Enter" && onOpen(p.id)}
+            aria-label={`Open ${p.full_name}`}
+          >
+            <Td>
+              <div className="flex min-w-[190px] items-center gap-3">
+                <Avatar name={p.full_name} size="sm" />
+                <div className="min-w-0">
+                  <p className="truncate font-medium text-ink-900">{p.full_name}</p>
+                  <p className="font-mono text-[11.5px] text-ink-400">{p.patient_no}</p>
                 </div>
-              </Td>
-              <Td>
-                <p className="whitespace-nowrap text-ink-800 tabular">{formatPhone(p.phone)}</p>
-                <p className="max-w-[190px] truncate text-[12px] text-ink-400">{p.email ?? "—"}</p>
-              </Td>
-              <Td className="whitespace-nowrap">{ageGender(p)}</Td>
-              <Td>
-                <div className="flex min-w-[200px] items-center gap-2">
-                  <Badge tone={CATEGORY_TONE[r.category]} size="sm">
-                    {r.category}
-                  </Badge>
-                  <span className="truncate text-ink-700">{p.concern}</span>
-                </div>
-              </Td>
-              <Td className="text-right font-medium text-ink-900 tabular">{r.visits}</Td>
-              <Td className="whitespace-nowrap">
-                {r.lastConsultation ? (
-                  <span className="tabular">{formatDate(r.lastConsultation)}</span>
-                ) : (
-                  <span className="text-ink-400">No visits yet</span>
-                )}
-              </Td>
-              <Td className="whitespace-nowrap">
-                {r.next ? (
-                  <span className="inline-flex items-center gap-1.5 text-brand-800">
-                    <CalendarClock size={13} className="text-brand-600" />
-                    <span className="tabular">
-                      {formatDateShort(r.next.date)} · {formatTime12(r.next.time)}
-                    </span>
-                  </span>
-                ) : (
-                  <span className="text-ink-400">—</span>
-                )}
-              </Td>
-              <Td className={cn("whitespace-nowrap text-right tabular", r.outstanding > 0 ? "font-medium text-rose-600" : "text-ink-400")}>
-                {r.outstanding > 0 ? formatINR(r.outstanding) : "—"}
-              </Td>
-              <Td className="whitespace-nowrap text-ink-500 tabular">{formatDate(p.registeredAt)}</Td>
-            </Tr>
-          );
-        })}
+              </div>
+            </Td>
+            <Td>
+              <p className="whitespace-nowrap text-ink-800 tabular">{formatE164(p.phone_e164)}</p>
+              <p className="max-w-[200px] truncate text-[12px] text-ink-400">{p.email ?? "—"}</p>
+            </Td>
+            <Td className="whitespace-nowrap">{ageGender(p)}</Td>
+            <Td className="whitespace-nowrap">{p.address_city ?? <span className="text-ink-400">—</span>}</Td>
+            <Td className="whitespace-nowrap text-ink-600">{SOURCE_LABEL[p.source]}</Td>
+            <Td>
+              <Badge tone={PATIENT_STATUS_TONE[p.status]} dot size="sm">
+                {PATIENT_STATUS_LABEL[p.status]}
+              </Badge>
+            </Td>
+            <Td className="whitespace-nowrap text-ink-500 tabular">{clinicDate(p.created_at)}</Td>
+          </Tr>
+        ))}
       </tbody>
     </Table>
   );
@@ -387,10 +340,7 @@ function PatientTable({ rows, selectedId, onOpen }: { rows: PatientRow[]; select
 
 /* ------------------------------------------------------------------ cards */
 
-function PatientCard({ row, index, onOpen }: { row: PatientRow; index: number; onOpen: (id: string) => void }) {
-  const p = row.patient;
-  const shownTreatments = p.treatments.slice(0, 3);
-  const more = p.treatments.length - shownTreatments.length;
+function PatientCard({ row: p, index, onOpen }: { row: PatientListRow; index: number; onOpen: (id: string) => void }) {
   return (
     <motion.button
       type="button"
@@ -401,59 +351,32 @@ function PatientCard({ row, index, onOpen }: { row: PatientRow; index: number; o
       className="group flex flex-col rounded-2xl bg-surface p-5 text-left shadow-card transition-[box-shadow,transform] duration-200 hover:-translate-y-px hover:shadow-card-hover"
     >
       <div className="flex items-start gap-3">
-        <Avatar name={p.name} size="lg" />
+        <Avatar name={p.full_name} size="lg" />
         <div className="min-w-0 flex-1">
-          <p className="truncate text-[14.5px] font-semibold tracking-[-0.01em] text-ink-900">{p.name}</p>
+          <p className="truncate text-[14.5px] font-semibold tracking-[-0.01em] text-ink-900">{p.full_name}</p>
           <p className="mt-0.5 truncate text-[12px] text-ink-500">
-            <span className="font-mono">{p.id}</span> · {ageGender(p)}
+            <span className="font-mono">{p.patient_no}</span> · {ageGender(p)}
           </p>
         </div>
-        {row.outstanding > 0 && (
-          <Badge tone="rose" size="sm">
-            {formatINR(row.outstanding)} due
+        {p.status !== "active" && (
+          <Badge tone={PATIENT_STATUS_TONE[p.status]} size="sm">
+            {PATIENT_STATUS_LABEL[p.status]}
           </Badge>
         )}
       </div>
-
-      <div className="mt-4 flex items-center gap-2">
-        <Badge tone={CATEGORY_TONE[row.category]} size="sm">
-          {row.category}
-        </Badge>
-        <span className="truncate text-[13px] font-medium text-ink-800">{p.concern}</span>
-      </div>
-
       <div className="mt-4 grid grid-cols-2 gap-px overflow-hidden rounded-xl bg-line ring-1 ring-line">
         <div className="bg-canvas/60 px-3 py-2">
-          <p className="text-[11px] text-ink-400">Last visit</p>
-          <p className="mt-0.5 truncate text-[12.5px] font-medium text-ink-800 tabular">{row.lastConsultation ? timeAgo(row.lastConsultation) : "—"}</p>
+          <p className="text-[11px] text-ink-400">Mobile</p>
+          <p className="mt-0.5 truncate text-[12.5px] font-medium text-ink-800 tabular">{formatE164(p.phone_e164)}</p>
         </div>
         <div className="bg-canvas/60 px-3 py-2">
-          <p className="text-[11px] text-ink-400">Visits</p>
-          <p className="mt-0.5 text-[12.5px] font-medium text-ink-800 tabular">{row.visits}</p>
+          <p className="text-[11px] text-ink-400">Registered</p>
+          <p className="mt-0.5 truncate text-[12.5px] font-medium text-ink-800 tabular">{clinicDate(p.created_at)}</p>
         </div>
       </div>
-
-      <div className="mt-4 flex min-h-[24px] flex-wrap gap-1.5">
-        {shownTreatments.length ? (
-          <>
-            {shownTreatments.map((t) => (
-              <span key={t} className="inline-flex h-6 max-w-full items-center truncate rounded-full bg-muted px-2 text-[11.5px] text-ink-600">
-                {t}
-              </span>
-            ))}
-            {more > 0 && <span className="inline-flex h-6 items-center rounded-full bg-muted px-2 text-[11.5px] font-medium text-ink-500">+{more}</span>}
-          </>
-        ) : (
-          <span className="text-[11.5px] text-ink-400">No previous treatments</span>
-        )}
-      </div>
-
-      {row.next && (
-        <p className="mt-4 flex items-center gap-1.5 border-t border-line pt-3 text-[12px] text-brand-800">
-          <CalendarClock size={13} className="text-brand-600" />
-          Next: {formatDateShort(row.next.date)} · {formatTime12(row.next.time)}
-        </p>
-      )}
+      <p className="mt-3 truncate text-[12px] text-ink-500">
+        {[p.address_city, SOURCE_LABEL[p.source], p.email].filter(Boolean).join(" · ")}
+      </p>
     </motion.button>
   );
 }

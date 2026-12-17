@@ -1,48 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { AnimatePresence, motion } from "framer-motion";
-import {
-  Bell,
-  CalendarPlus,
-  ChevronDown,
-  ChevronRight,
-  CreditCard,
-  ExternalLink,
-  Inbox,
-  LogOut,
-  Menu as MenuIcon,
-  Plus,
-  RotateCcw,
-  Search,
-  Settings,
-  UserPlus,
-  UserRound,
-  CalendarDays,
-  CheckCheck,
-} from "lucide-react";
-import { useData } from "@/data/store";
+import { Bell, Boxes, CalendarClock, ChevronDown, ChevronRight, CreditCard, ExternalLink, Inbox, LogOut, Menu as MenuIcon, PhoneCall, Plus, Search, Settings, CheckCircle2 } from "lucide-react";
 import { useAuth } from "@/auth";
-import { Avatar, Button, ConfirmDialog, Menu, useToast } from "@/components/ui";
-import { useDismiss, usePersistentState } from "@/lib/hooks";
-import { cn, timeAgo } from "@/lib/utils";
-import type { ActivityKind } from "@/types";
-import { activityTarget } from "@/lib/activity";
-import { ROUTE_LABELS } from "./nav";
-
-const KIND_ICON: Record<ActivityKind, typeof Inbox> = {
-  lead: Inbox,
-  appointment: CalendarDays,
-  patient: UserRound,
-  payment: CreditCard,
-  system: Settings,
-};
-const KIND_TONE: Record<ActivityKind, string> = {
-  lead: "bg-sky-50 text-sky-700",
-  appointment: "bg-brand-50 text-brand-700",
-  patient: "bg-sage-50 text-sage-700",
-  payment: "bg-champagne-50 text-champagne-700",
-  system: "bg-muted text-ink-500",
-};
+import { Avatar, Button, Menu } from "@/components/ui";
+import { useShellCounts, type ShellCounts } from "@/data/api/shell";
+import { useDismiss } from "@/lib/hooks";
+import { canOpen, ROLE_LABEL, type Area } from "@/lib/permissions";
+import { cn } from "@/lib/utils";
+import { AVAILABLE_PATHS } from "@/routes";
+import { QUICK_CREATE, ROUTE_LABELS } from "./nav";
 
 function Breadcrumbs() {
   const { pathname } = useLocation();
@@ -57,29 +24,36 @@ function Breadcrumbs() {
       {id && (
         <>
           <ChevronRight size={13} className="text-ink-300" />
-          <span className="truncate font-medium text-ink-900">{id}</span>
+          <span className="truncate font-medium text-ink-900">Record</span>
         </>
       )}
     </nav>
   );
 }
 
-function Notifications() {
-  const { db } = useData();
+/** Things that need someone's attention now, counted from live data (never an invented feed). */
+const ATTENTION: { key: keyof ShellCounts; area: Area; label: (n: number) => string; to: string; icon: typeof Inbox; tone: string }[] = [
+  { key: "pendingRequests", area: "appointments", label: (n) => `${n} appointment request${n === 1 ? "" : "s"} to review`, to: "/appointments?view=requests", icon: CalendarClock, tone: "bg-brand-50 text-brand-700" },
+  { key: "newLeads", area: "leads", label: (n) => `${n} new enquir${n === 1 ? "y" : "ies"} not yet contacted`, to: "/leads?status=new", icon: Inbox, tone: "bg-sky-50 text-sky-700" },
+  { key: "followUpsDue", area: "leads", label: (n) => `${n} follow-up${n === 1 ? "" : "s"} due today or overdue`, to: "/leads?followup=due", icon: PhoneCall, tone: "bg-amber-50 text-amber-700" },
+  { key: "outstandingInvoices", area: "billing", label: (n) => `${n} invoice${n === 1 ? "" : "s"} with a balance due`, to: "/billing?status=outstanding", icon: CreditCard, tone: "bg-champagne-50 text-champagne-700" },
+  { key: "lowStock", area: "inventory", label: (n) => `${n} item${n === 1 ? "" : "s"} at or below reorder level`, to: "/inventory?filter=low", icon: Boxes, tone: "bg-rose-50 text-rose-700" },
+];
+
+function AttentionMenu() {
+  const { role } = useAuth();
+  const { data: counts, isLoading } = useShellCounts();
   const [open, setOpen] = useState(false);
-  const [seenAt, setSeenAt] = usePersistentState<string>("apex.crm.notifSeenAt", "");
   const close = useCallback(() => setOpen(false), []);
   const ref = useDismiss<HTMLDivElement>(open, close);
   const navigate = useNavigate();
-  const items = db.activities.slice(0, 12);
-  const unread = items.filter((a) => !seenAt || a.at > seenAt).length;
+  const rows = ATTENTION.filter((a) => canOpen(role, a.area) && AVAILABLE_PATHS.has(a.to.split("?")[0]) && (counts?.[a.key] ?? 0) > 0);
+  const total = rows.reduce((s, r) => s + (counts?.[r.key] ?? 0), 0);
 
   return (
     <div ref={ref} className="relative">
-      <Button variant="ghost" size="icon" aria-label={`Notifications${unread ? `, ${unread} unread` : ""}`} onClick={() => setOpen((o) => !o)} icon={Bell} />
-      {unread > 0 && (
-        <span className="pointer-events-none absolute right-[9px] top-[8px] h-2 w-2 rounded-full bg-brand-500 ring-2 ring-canvas animate-pulse-ring" />
-      )}
+      <Button variant="ghost" size="icon" aria-label={`Needs attention${total ? `, ${total} items` : ""}`} aria-expanded={open} onClick={() => setOpen((o) => !o)} icon={Bell} />
+      {total > 0 && <span className="pointer-events-none absolute right-[9px] top-[8px] h-2 w-2 rounded-full bg-brand-500 ring-2 ring-canvas" />}
       <AnimatePresence>
         {open && (
           <motion.div
@@ -87,44 +61,42 @@ function Notifications() {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -4, scale: 0.98 }}
             transition={{ duration: 0.15 }}
-            className="absolute right-0 top-[calc(100%+8px)] z-50 w-[360px] max-w-[calc(100vw-24px)] origin-top-right overflow-hidden rounded-2xl bg-white shadow-pop max-sm:fixed max-sm:inset-x-3 max-sm:top-16 max-sm:w-auto"
+            className="absolute right-0 top-[calc(100%+8px)] z-50 w-[340px] max-w-[calc(100vw-24px)] origin-top-right overflow-hidden rounded-2xl bg-white shadow-pop max-sm:fixed max-sm:inset-x-3 max-sm:top-16 max-sm:w-auto"
           >
-            <div className="flex items-center justify-between border-b border-line px-4 py-3">
-              <div>
-                <p className="text-[13.5px] font-semibold text-ink-900">Notifications</p>
-                <p className="text-[12px] text-ink-500">{unread ? `${unread} new since you last checked` : "You're all caught up"}</p>
-              </div>
-              <Button variant="ghost" size="xs" icon={CheckCheck} onClick={() => setSeenAt(new Date().toISOString())} disabled={!unread}>
-                Mark read
-              </Button>
+            <div className="border-b border-line px-4 py-3">
+              <p className="text-[13.5px] font-semibold text-ink-900">Needs attention</p>
+              <p className="text-[12px] text-ink-500">Updated every minute from the clinic database</p>
             </div>
-            <div className="scroll-thin max-h-[420px] overflow-y-auto p-1.5">
-              {items.length === 0 && <p className="px-4 py-10 text-center text-[13px] text-ink-500">No activity yet.</p>}
-              {items.map((a) => {
-                const Icon = KIND_ICON[a.kind];
-                const to = activityTarget(a);
-                const isNew = !seenAt || a.at > seenAt;
-                return (
-                  <button
-                    key={a.id}
-                    onClick={() => {
-                      if (to) navigate(to);
-                      setOpen(false);
-                    }}
-                    className="flex w-full items-start gap-3 rounded-xl px-2.5 py-2.5 text-left transition-colors hover:bg-muted/70"
-                  >
-                    <span className={cn("mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-lg", KIND_TONE[a.kind])}>
-                      <Icon size={15} />
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block text-[13px] font-medium leading-snug text-ink-900">{a.title}</span>
-                      {a.detail && <span className="mt-0.5 block truncate text-[12px] text-ink-500">{a.detail}</span>}
-                      <span className="mt-1 block text-[11.5px] text-ink-400">{timeAgo(a.at)}</span>
-                    </span>
-                    {isNew && <span className="mt-2 h-2 w-2 shrink-0 rounded-full bg-brand-500" />}
-                  </button>
-                );
-              })}
+            <div className="p-1.5">
+              {isLoading ? (
+                <p className="px-4 py-8 text-center text-[13px] text-ink-500">Checking…</p>
+              ) : rows.length === 0 ? (
+                <div className="flex flex-col items-center px-4 py-8 text-center">
+                  <CheckCircle2 size={20} className="text-brand-600" />
+                  <p className="mt-2 text-[13px] font-medium text-ink-800">All caught up</p>
+                  <p className="text-[12px] text-ink-500">Nothing is waiting for you right now.</p>
+                </div>
+              ) : (
+                rows.map((r) => {
+                  const Icon = r.icon;
+                  return (
+                    <button
+                      key={r.key}
+                      onClick={() => {
+                        navigate(r.to);
+                        setOpen(false);
+                      }}
+                      className="flex w-full items-center gap-3 rounded-xl px-2.5 py-2.5 text-left transition-colors hover:bg-muted/70"
+                    >
+                      <span className={cn("grid h-8 w-8 shrink-0 place-items-center rounded-lg", r.tone)}>
+                        <Icon size={15} />
+                      </span>
+                      <span className="flex-1 text-[13px] font-medium text-ink-900">{r.label(counts?.[r.key] ?? 0)}</span>
+                      <ChevronRight size={14} className="text-ink-300" />
+                    </button>
+                  );
+                })
+              )}
             </div>
           </motion.div>
         )}
@@ -134,11 +106,8 @@ function Notifications() {
 }
 
 export function Topbar({ onOpenMobile, onOpenSearch }: { onOpenMobile: () => void; onOpenSearch: () => void }) {
-  const { db, resetDemoData } = useData();
-  const { logout } = useAuth();
+  const { staff, role, signOut } = useAuth();
   const navigate = useNavigate();
-  const toast = useToast();
-  const [confirmReset, setConfirmReset] = useState(false);
   const [scrolled, setScrolled] = useState(false);
   useEffect(() => {
     const on = () => setScrolled(window.scrollY > 4);
@@ -147,7 +116,8 @@ export function Topbar({ onOpenMobile, onOpenSearch }: { onOpenMobile: () => voi
     return () => window.removeEventListener("scroll", on);
   }, []);
   const isMac = useMemo(() => typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform), []);
-  const s = db.settings;
+  const quick = QUICK_CREATE.filter((q) => canOpen(role, q.area) && AVAILABLE_PATHS.has(q.to.split("?")[0]));
+  const name = staff?.full_name ?? "";
 
   return (
     <header
@@ -165,27 +135,24 @@ export function Topbar({ onOpenMobile, onOpenSearch }: { onOpenMobile: () => voi
           className="group hidden h-9 w-[280px] items-center gap-2.5 rounded-[10px] bg-white px-3 text-[13px] text-ink-400 shadow-[0_1px_2px_rgb(15_23_42/0.04)] ring-1 ring-line-strong transition-all hover:text-ink-600 hover:ring-ink-300 md:flex xl:w-[340px]"
         >
           <Search size={15} />
-          <span className="flex-1 text-left">Search patients, leads…</span>
+          <span className="flex-1 text-left">Search patients, enquiries…</span>
           <kbd className="rounded-md bg-muted px-1.5 py-px text-[11px] font-medium text-ink-500 ring-1 ring-line">{isMac ? "⌘" : "Ctrl"} K</kbd>
         </button>
         <Button variant="ghost" size="icon" className="md:hidden" aria-label="Search" icon={Search} onClick={onOpenSearch} />
 
-        <Menu
-          width={232}
-          trigger={(open, toggle) => (
-            <Button variant="primary" size="md" icon={Plus} onClick={toggle} aria-expanded={open} aria-haspopup="menu" aria-label="New" className="max-sm:w-9 max-sm:px-0 max-sm:justify-center">
-              <span className="max-sm:hidden">New</span>
-            </Button>
-          )}
-          items={[
-            { label: "New lead", icon: UserPlus, onClick: () => navigate("/leads?new=1") },
-            { label: "Schedule appointment", icon: CalendarPlus, onClick: () => navigate("/appointments?new=1") },
-            { label: "Add patient", icon: UserRound, onClick: () => navigate("/patients?new=1") },
-            { label: "Record payment", icon: CreditCard, onClick: () => navigate("/payments?new=1") },
-          ]}
-        />
+        {quick.length > 0 && (
+          <Menu
+            width={232}
+            trigger={(open, toggle) => (
+              <Button variant="primary" size="md" icon={Plus} onClick={toggle} aria-expanded={open} aria-haspopup="menu" aria-label="New" className="max-sm:w-9 max-sm:px-0 max-sm:justify-center">
+                <span className="max-sm:hidden">New</span>
+              </Button>
+            )}
+            items={quick.map((q) => ({ label: q.label, icon: q.icon, onClick: () => navigate(q.to) }))}
+          />
+        )}
 
-        <Notifications />
+        <AttentionMenu />
 
         <div className="mx-1 hidden h-6 w-px bg-line-strong sm:block" />
 
@@ -193,45 +160,30 @@ export function Topbar({ onOpenMobile, onOpenSearch }: { onOpenMobile: () => voi
           width={250}
           header={
             <div className="mb-1 flex items-center gap-3 border-b border-line px-2.5 pb-3 pt-2">
-              <Avatar name={s.adminName} size="md" />
+              <Avatar name={name || "?"} size="md" />
               <div className="min-w-0">
-                <p className="truncate text-[13px] font-semibold text-ink-900">{s.adminName}</p>
-                <p className="truncate text-[12px] text-ink-500">{s.adminEmail}</p>
+                <p className="truncate text-[13px] font-semibold text-ink-900">{name}</p>
+                <p className="truncate text-[12px] text-ink-500">{staff?.email}</p>
               </div>
             </div>
           }
           trigger={(open, toggle) => (
             <button onClick={toggle} aria-expanded={open} aria-label="Account menu" className="flex items-center gap-2.5 rounded-xl py-1 pl-1 pr-1.5 transition-colors hover:bg-ink-900/[0.04]">
-              <Avatar name={s.adminName} size="sm" />
+              <Avatar name={name || "?"} size="sm" />
               <span className="hidden text-left leading-tight xl:block">
-                <span className="block text-[13px] font-semibold text-ink-900">{s.adminName.replace(/\s\S+$/, "")}</span>
-                <span className="block text-[11.5px] text-ink-500">{s.adminRole}</span>
+                <span className="block max-w-[160px] truncate text-[13px] font-semibold text-ink-900">{name}</span>
+                <span className="block text-[11.5px] text-ink-500">{staff ? ROLE_LABEL[staff.role] : ""}</span>
               </span>
               <ChevronDown size={14} className={cn("hidden text-ink-400 transition-transform sm:block", open && "rotate-180")} />
             </button>
           )}
           items={[
-            { label: "Clinic settings", icon: Settings, onClick: () => navigate("/settings") },
-            { label: "View public website", icon: ExternalLink, onClick: () => window.open("../", "_blank", "noopener") },
-            { label: "Reset demo data", icon: RotateCcw, onClick: () => setConfirmReset(true), divider: true },
-            { label: "Log out", icon: LogOut, onClick: logout, danger: true, divider: true },
+            ...(AVAILABLE_PATHS.has("/settings") ? [{ label: "Settings", icon: Settings, onClick: () => navigate("/settings") }] : []),
+            { label: "View public website", icon: ExternalLink, onClick: () => window.open("../", "_blank", "noopener,noreferrer") },
+            { label: "Sign out", icon: LogOut, onClick: () => void signOut(), danger: true, divider: true },
           ]}
         />
       </div>
-
-      <ConfirmDialog
-        open={confirmReset}
-        onClose={() => setConfirmReset(false)}
-        danger
-        title="Reset demo data?"
-        description="This replaces every lead, patient, appointment and payment in this browser with a fresh set of sample data. It can't be undone."
-        confirmLabel="Reset data"
-        onConfirm={() => {
-          resetDemoData();
-          toast({ title: "Demo data reset", description: "A fresh set of sample records is loaded." });
-          navigate("/");
-        }}
-      />
     </header>
   );
 }

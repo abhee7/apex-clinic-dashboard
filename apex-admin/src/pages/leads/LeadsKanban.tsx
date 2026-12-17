@@ -1,28 +1,46 @@
 import { useMemo, useState, type DragEvent } from "react";
-import { CalendarClock, Inbox } from "lucide-react";
-import type { Lead, LeadStatus } from "@/types";
+import { CalendarClock, Inbox, Lock } from "lucide-react";
+import type { LeadRow, LeadStatus } from "@/data/db";
+import type { ServiceRow } from "@/data/api/appointments";
 import { Avatar, FloatingMenu } from "@/components/ui";
-import { LEAD_STATUS_TONE } from "@/lib/status";
-import { cn, formatDate, formatDateShort, timeAgo } from "@/lib/utils";
-import { LeadSourceBadge, leadMenuEntries } from "./LeadBits";
-import { TONE_DOT, genderShort, type LeadActions } from "./leadUtils";
+import { cn, formatDateShort, timeAgo } from "@/lib/utils";
+import { FollowUpChip, LeadSourceBadge, leadMenuEntries, type LeadActions } from "./LeadBits";
+import { LEAD_STATUS_LABEL, LEAD_STATUS_TONE, TONE_DOT, GENDER_SHORT, leadAgeText, leadTopic, serviceName } from "./leadUtils";
 
 const COLUMN_LIMIT = 25;
 const DRAG_TYPE = "application/x-apex-lead";
 
-export function LeadsKanban({ leads, columns, actions }: { leads: Lead[]; columns: readonly LeadStatus[]; actions: LeadActions }) {
+/** Statuses that a drop doesn't set directly but opens a flow for. */
+const FLOW_TARGET: Partial<Record<LeadStatus, string>> = {
+  converted: "Drop to convert",
+  appointment_scheduled: "Drop to book",
+  lost: "Drop to mark lost",
+};
+
+export function LeadsKanban({
+  leads,
+  columns,
+  actions,
+  services,
+  today,
+}: {
+  leads: LeadRow[];
+  columns: readonly LeadStatus[];
+  actions: LeadActions;
+  services: ServiceRow[];
+  today: string;
+}) {
   const [dragId, setDragId] = useState<string | null>(null);
   const [over, setOver] = useState<LeadStatus | null>(null);
   const [expanded, setExpanded] = useState<Partial<Record<LeadStatus, boolean>>>({});
 
   const grouped = useMemo(() => {
-    const map = new Map<LeadStatus, Lead[]>(columns.map((c) => [c, []]));
+    const map = new Map<LeadStatus, LeadRow[]>(columns.map((c) => [c, []]));
     for (const l of leads) map.get(l.status)?.push(l);
     return map;
   }, [leads, columns]);
 
   const dragging = dragId ? leads.find((l) => l.id === dragId) : undefined;
-
   const endDrag = () => {
     setDragId(null);
     setOver(null);
@@ -30,7 +48,7 @@ export function LeadsKanban({ leads, columns, actions }: { leads: Lead[]; column
 
   const onDrop = (status: LeadStatus, e: DragEvent) => {
     e.preventDefault();
-    const id = e.dataTransfer.getData(DRAG_TYPE) || e.dataTransfer.getData("text/plain") || dragId;
+    const id = e.dataTransfer.getData(DRAG_TYPE) || dragId;
     const lead = id ? leads.find((l) => l.id === id) : undefined;
     endDrag();
     if (lead && lead.status !== status) actions.changeStatus(lead, status);
@@ -40,15 +58,15 @@ export function LeadsKanban({ leads, columns, actions }: { leads: Lead[]; column
     <div className="scroll-thin -mx-4 flex snap-x snap-mandatory gap-3.5 overflow-x-auto px-4 pb-4 sm:mx-0 sm:snap-none sm:px-0">
       {columns.map((status) => {
         const items = grouped.get(status) ?? [];
-        const isTarget = over === status && dragging !== undefined && dragging.status !== status;
-        const showAll = expanded[status] ?? false;
-        const visible = showAll ? items : items.slice(0, COLUMN_LIMIT);
+        const allowed = actions.canWrite && dragging !== undefined && dragging.status !== status && dragging.status !== "converted";
+        const isTarget = over === status && allowed;
+        const visible = expanded[status] ? items : items.slice(0, COLUMN_LIMIT);
         return (
           <section
             key={status}
-            aria-label={`${status} column`}
+            aria-label={`${LEAD_STATUS_LABEL[status]} column`}
             onDragOver={(e) => {
-              if (!dragId) return;
+              if (!dragId || !allowed) return;
               e.preventDefault();
               e.dataTransfer.dropEffect = "move";
               if (over !== status) setOver(status);
@@ -64,7 +82,7 @@ export function LeadsKanban({ leads, columns, actions }: { leads: Lead[]; column
           >
             <header className="flex items-center gap-2 px-2.5 pb-2 pt-2">
               <span className={cn("h-2 w-2 rounded-full", TONE_DOT[LEAD_STATUS_TONE[status]])} />
-              <h3 className="text-[13px] font-semibold tracking-[-0.01em] text-ink-800">{status}</h3>
+              <h3 className="text-[13px] font-semibold tracking-[-0.01em] text-ink-800">{LEAD_STATUS_LABEL[status]}</h3>
               <span className="rounded-full bg-ink-900/[0.06] px-1.5 text-[11px] font-medium text-ink-500 tabular">{items.length}</span>
             </header>
 
@@ -75,17 +93,17 @@ export function LeadsKanban({ leads, columns, actions }: { leads: Lead[]; column
                   lead={l}
                   index={i}
                   actions={actions}
+                  services={services}
+                  today={today}
                   dragging={dragId === l.id}
                   onDragStart={(e) => {
                     e.dataTransfer.setData(DRAG_TYPE, l.id);
-                    e.dataTransfer.setData("text/plain", l.id);
                     e.dataTransfer.effectAllowed = "move";
                     setDragId(l.id);
                   }}
                   onDragEnd={endDrag}
                 />
               ))}
-
               {items.length === 0 && (
                 <div
                   className={cn(
@@ -95,23 +113,22 @@ export function LeadsKanban({ leads, columns, actions }: { leads: Lead[]; column
                 >
                   <div className="flex flex-col items-center gap-1.5">
                     <Inbox size={16} strokeWidth={1.8} />
-                    <span className="text-[12.5px]">{dragging ? `Drop to mark ${status}` : `No ${status.toLowerCase()} leads`}</span>
+                    <span className="text-[12.5px]">{dragging && allowed ? FLOW_TARGET[status] ?? `Drop to mark ${LEAD_STATUS_LABEL[status].toLowerCase()}` : "No leads"}</span>
                   </div>
                 </div>
               )}
               {items.length > 0 && isTarget && (
                 <div className="rounded-xl border border-dashed border-brand-400 bg-white/60 py-3 text-center text-[12px] font-medium text-brand-700">
-                  Drop to move to {status}
+                  {FLOW_TARGET[status] ?? `Drop to move to ${LEAD_STATUS_LABEL[status]}`}
                 </div>
               )}
-
               {items.length > COLUMN_LIMIT && (
                 <button
                   type="button"
-                  onClick={() => setExpanded((x) => ({ ...x, [status]: !showAll }))}
+                  onClick={() => setExpanded((x) => ({ ...x, [status]: !x[status] }))}
                   className="rounded-lg py-2 text-[12.5px] font-medium text-ink-500 transition-colors hover:bg-white hover:text-ink-900"
                 >
-                  {showAll ? "Show fewer" : `Show ${items.length - COLUMN_LIMIT} more`}
+                  {expanded[status] ? "Show fewer" : `Show ${items.length - COLUMN_LIMIT} more`}
                 </button>
               )}
             </div>
@@ -126,69 +143,75 @@ function KanbanCard({
   lead: l,
   index,
   actions,
+  services,
+  today,
   dragging,
   onDragStart,
   onDragEnd,
 }: {
-  lead: Lead;
+  lead: LeadRow;
   index: number;
   actions: LeadActions;
+  services: ServiceRow[];
+  today: string;
   dragging: boolean;
   onDragStart: (e: DragEvent<HTMLDivElement>) => void;
   onDragEnd: () => void;
 }) {
-  const meta = [l.age ? `${l.age} yrs` : undefined, genderShort(l.gender)].filter(Boolean).join(" · ");
+  const meta = [leadAgeText(l), l.gender ? GENDER_SHORT[l.gender] : undefined].filter(Boolean).join(" · ");
+  const draggable = actions.canWrite && l.status !== "converted";
+  const topic = serviceName(services, l.service_id) ?? leadTopic(l);
   return (
     <div className="animate-fade-up" style={{ animationDelay: `${Math.min(index, 10) * 20}ms` }}>
-    <div
-      draggable
-      onDragStart={onDragStart}
-      onDragEnd={onDragEnd}
-      role="button"
-      tabIndex={0}
-      aria-label={`${l.name}, ${l.concern}, ${l.status}`}
-      onClick={() => actions.open(l.id)}
-      onKeyDown={(e) => {
-        if (e.target !== e.currentTarget) return;
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          actions.open(l.id);
-        }
-      }}
-      className={cn(
-        "group relative cursor-grab rounded-xl bg-white p-3 shadow-card transition-[box-shadow,transform,opacity] duration-150 hover:shadow-card-hover active:cursor-grabbing",
-        dragging && "rotate-[0.6deg] opacity-45",
-      )}
-    >
-      <div className="flex items-start gap-2.5">
-        <Avatar name={l.name} size="sm" />
-        <div className="min-w-0 flex-1 pt-px">
-          <p className="truncate text-[13.5px] font-semibold leading-snug tracking-[-0.005em] text-ink-900">{l.name}</p>
-          <p className="truncate text-[12px] leading-snug text-ink-500">{l.concern}</p>
-        </div>
-        <div className="-mr-1.5 -mt-1 opacity-100 transition-opacity lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100">
-          <FloatingMenu label={`Actions for ${l.name}`} entries={leadMenuEntries(l, actions, { moveTo: true })} />
-        </div>
-      </div>
-      <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-        <LeadSourceBadge source={l.source} />
-        {l.preferredDate && (
-          <span
-            title={`Preferred: ${formatDate(l.preferredDate)}${l.preferredTime ? `, ${l.preferredTime}` : ""}`}
-            className="inline-flex h-5 items-center gap-1 rounded-full bg-muted px-2 text-[11px] font-medium text-ink-600"
-          >
-            <CalendarClock size={11} />
-            {formatDateShort(l.preferredDate)}
-          </span>
+      <div
+        draggable={draggable}
+        onDragStart={onDragStart}
+        onDragEnd={onDragEnd}
+        role="button"
+        tabIndex={0}
+        aria-label={`${l.full_name}, ${topic}, ${LEAD_STATUS_LABEL[l.status]}`}
+        onClick={() => actions.open(l.id)}
+        onKeyDown={(e) => {
+          if (e.target !== e.currentTarget) return;
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            actions.open(l.id);
+          }
+        }}
+        className={cn(
+          "group relative rounded-xl bg-white p-3 shadow-card transition-[box-shadow,transform,opacity] duration-150 hover:shadow-card-hover",
+          draggable ? "cursor-grab active:cursor-grabbing" : "cursor-pointer",
+          dragging && "rotate-[0.6deg] opacity-45",
         )}
+      >
+        <div className="flex items-start gap-2.5">
+          <Avatar name={l.full_name} size="sm" />
+          <div className="min-w-0 flex-1 pt-px">
+            <p className="truncate text-[13.5px] font-semibold leading-snug tracking-[-0.005em] text-ink-900">{l.full_name}</p>
+            <p className="truncate text-[12px] leading-snug text-ink-500">{topic}</p>
+          </div>
+          <div className="-mr-1.5 -mt-1 opacity-100 transition-opacity lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100">
+            <FloatingMenu label={`Actions for ${l.full_name}`} entries={leadMenuEntries(l, actions, { moveTo: true })} />
+          </div>
+        </div>
+        <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+          <LeadSourceBadge source={l.source} />
+          {l.preferred_date && (
+            <span className="inline-flex h-5 items-center gap-1 rounded-full bg-muted px-2 text-[11px] font-medium text-ink-600" title="Preferred date">
+              <CalendarClock size={11} />
+              {formatDateShort(l.preferred_date)}
+            </span>
+          )}
+          <FollowUpChip lead={l} today={today} />
+        </div>
+        <div className="mt-2.5 flex items-center justify-between border-t border-line/70 pt-2 text-[11.5px] text-ink-400">
+          <span className="flex min-w-0 items-center gap-1 truncate">
+            {l.status === "converted" && <Lock size={10.5} aria-label="Converted leads can't be moved" />}
+            {meta || <span className="font-mono text-[10.5px]">{l.lead_no}</span>}
+          </span>
+          <span className="shrink-0 tabular">{timeAgo(l.created_at)}</span>
+        </div>
       </div>
-      <div className="mt-2.5 flex items-center justify-between border-t border-line/70 pt-2 text-[11.5px] text-ink-400">
-        <span className="truncate">{meta || <span className="font-mono text-[10.5px]">{l.id}</span>}</span>
-        <span title={formatDate(l.createdAt)} className="shrink-0 tabular">
-          {timeAgo(l.createdAt)}
-        </span>
-      </div>
-    </div>
     </div>
   );
 }

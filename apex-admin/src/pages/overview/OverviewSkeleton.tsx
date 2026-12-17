@@ -7,13 +7,20 @@ function KpiSkeleton() {
         <Skeleton className="h-3 w-28" />
         <Skeleton className="h-7 w-7 rounded-lg" />
       </div>
-      <div className="mt-4 flex items-end justify-between gap-3">
-        <div className="space-y-2.5">
-          <Skeleton className="h-7 w-24" />
-          <Skeleton className="h-3 w-20" />
-        </div>
-        <Skeleton className="h-9 w-[92px] rounded-md" />
+      <div className="mt-4 space-y-2.5">
+        <Skeleton className="h-7 w-24" />
+        <Skeleton className="h-3 w-20" />
       </div>
+    </div>
+  );
+}
+
+export function KpiGridSkeleton({ count = 10 }: { count?: number }) {
+  return (
+    <div aria-busy="true" aria-label="Loading figures" className="grid grid-cols-1 gap-4 min-[480px]:grid-cols-2 lg:gap-5 xl:grid-cols-5">
+      {Array.from({ length: count }).map((_, i) => (
+        <KpiSkeleton key={i} />
+      ))}
     </div>
   );
 }
@@ -21,11 +28,7 @@ function KpiSkeleton() {
 export function OverviewSkeleton() {
   return (
     <div aria-busy="true" aria-label="Loading overview" className="space-y-4 lg:space-y-5">
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:gap-5 xl:grid-cols-4">
-        {Array.from({ length: 8 }).map((_, i) => (
-          <KpiSkeleton key={i} />
-        ))}
-      </div>
+      <KpiGridSkeleton />
       <div className="grid grid-cols-1 gap-4 md:grid-cols-12 lg:gap-5">
         <SkeletonCard chart className="md:col-span-12 xl:col-span-8" />
         <SkeletonCard lines={6} className="md:col-span-12 xl:col-span-4" />

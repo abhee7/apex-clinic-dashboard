@@ -2,12 +2,15 @@ import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
 import { AnimatePresence, motion } from "framer-motion";
-import { ArrowRight, CalendarPlus, CornerDownLeft, CreditCard, Inbox, Search, UserPlus, UserRound, CalendarDays, type LucideIcon } from "lucide-react";
-import { useData } from "@/data/store";
-import { searchAll } from "@/data/selectors";
+import { ArrowRight, CornerDownLeft, Inbox, Search, type LucideIcon } from "lucide-react";
+import { useAuth } from "@/auth";
+import { useGlobalSearch } from "@/data/api/shell";
 import { Avatar, useOverlay } from "@/components/ui";
-import { cn, formatDateShort, formatTime12, formatPhone } from "@/lib/utils";
-import { NAV_INSIGHTS, NAV_MAIN, NAV_SYSTEM } from "./nav";
+import { useDebounced } from "@/lib/hooks";
+import { canOpen } from "@/lib/permissions";
+import { cn } from "@/lib/utils";
+import { AVAILABLE_PATHS } from "@/routes";
+import { NAV, QUICK_CREATE } from "./nav";
 
 interface Row {
   key: string;
@@ -20,11 +23,13 @@ interface Row {
 }
 
 export function CommandPalette({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const { db } = useData();
+  const { role } = useAuth();
   const navigate = useNavigate();
   const [q, setQ] = useState("");
   const [sel, setSel] = useState(0);
   const panelRef = useOverlay(open, onClose);
+  const debounced = useDebounced(q.trim(), 200);
+  const search = useGlobalSearch(open ? debounced : "");
 
   useEffect(() => {
     if (open) {
@@ -39,33 +44,34 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
       onClose();
     };
     const query = q.trim();
+    const pages = NAV.filter((n) => AVAILABLE_PATHS.has(n.to) && canOpen(role, n.area));
     if (!query) {
       return [
-        { key: "a1", group: "Quick actions", title: "Add new lead", icon: UserPlus, go: go("/leads?new=1") },
-        { key: "a2", group: "Quick actions", title: "Schedule appointment", icon: CalendarPlus, go: go("/appointments?new=1") },
-        { key: "a3", group: "Quick actions", title: "Add patient", icon: UserRound, go: go("/patients?new=1") },
-        { key: "a4", group: "Quick actions", title: "Record payment", icon: CreditCard, go: go("/payments?new=1") },
-        ...[...NAV_MAIN, ...NAV_INSIGHTS, ...NAV_SYSTEM].map((n) => ({ key: n.to, group: "Go to", title: n.label, icon: n.icon, go: go(n.to) })),
+        ...QUICK_CREATE.filter((c) => canOpen(role, c.area) && AVAILABLE_PATHS.has(c.to.split("?")[0])).map((c) => ({
+          key: c.to,
+          group: "Quick actions",
+          title: c.label,
+          icon: c.icon,
+          go: go(c.to),
+        })),
+        ...pages.map((n) => ({ key: n.to, group: "Go to", title: n.label, icon: n.icon, go: go(n.to) })),
       ];
     }
-    const r = searchAll(db, query);
-    const nav = [...NAV_MAIN, ...NAV_INSIGHTS, ...NAV_SYSTEM]
-      .filter((n) => n.label.toLowerCase().includes(query.toLowerCase()))
-      .map((n) => ({ key: n.to, group: "Pages", title: n.label, icon: n.icon, go: go(n.to) }));
+    const hits = search.data ?? [];
     return [
-      ...r.patients.map((p) => ({ key: p.id, group: "Patients", title: p.name, sub: `${p.id} · ${formatPhone(p.phone)} · ${p.concern}`, avatar: p.name, go: go(`/patients?id=${p.id}`) })),
-      ...r.leads.map((l) => ({ key: l.id, group: "Leads", title: l.name, sub: `${l.id} · ${l.status} · ${l.concern}`, avatar: l.name, go: go(`/leads?id=${l.id}`) })),
-      ...r.appointments.map((a) => ({
-        key: a.id,
-        group: "Appointments",
-        title: `${a.patientName} · ${a.type}`,
-        sub: `${formatDateShort(a.date)}, ${formatTime12(a.time)} · ${a.treatment}`,
-        icon: CalendarDays,
-        go: go(`/appointments?id=${a.id}&date=${a.date}`),
+      ...hits.map((h) => ({
+        key: `${h.kind}-${h.id}`,
+        group: h.kind === "patient" ? "Patients" : h.kind === "lead" ? "Enquiries" : "Appointments",
+        title: h.title,
+        sub: h.subtitle,
+        avatar: h.title,
+        go: go(h.to),
       })),
-      ...nav,
+      ...pages
+        .filter((n) => n.label.toLowerCase().includes(query.toLowerCase()))
+        .map((n) => ({ key: n.to, group: "Pages", title: n.label, icon: n.icon, go: go(n.to) })),
     ];
-  }, [q, db, navigate, onClose]);
+  }, [q, role, search.data, navigate, onClose]);
 
   useEffect(() => setSel(0), [q]);
 
@@ -114,8 +120,16 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
             <div className="scroll-thin max-h-[56vh] overflow-y-auto p-2">
               {rows.length === 0 && (
                 <div className="px-4 py-12 text-center">
-                  <p className="text-[13.5px] font-medium text-ink-800">No matches for “{q}”</p>
-                  <p className="mt-1 text-[12.5px] text-ink-500">Try a name, phone number or ID like LD-1001.</p>
+                  {search.isFetching || q.trim() !== debounced ? (
+                    <p className="text-[13px] text-ink-500">Searching…</p>
+                  ) : search.isError ? (
+                    <p className="text-[13px] text-rose-600">Search is unavailable right now. Check your connection and try again.</p>
+                  ) : (
+                    <>
+                      <p className="text-[13.5px] font-medium text-ink-800">No matches for “{q}”</p>
+                      <p className="mt-1 text-[12.5px] text-ink-500">Try a name, phone number, patient number (PT-…) or enquiry reference.</p>
+                    </>
+                  )}
                 </div>
               )}
               {rows.map((r, i) => {
@@ -148,7 +162,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
             <div className="flex items-center gap-4 border-t border-line bg-canvas/70 px-4 py-2.5 text-[11.5px] text-ink-400">
               <span><kbd className="font-sans">↑↓</kbd> navigate</span>
               <span><kbd className="font-sans">↵</kbd> open</span>
-              <span className="ml-auto">Searches this browser's demo data</span>
+              <span className="ml-auto">Type at least 2 characters to search records</span>
             </div>
           </motion.div>
         </div>

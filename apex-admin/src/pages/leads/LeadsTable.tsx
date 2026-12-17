@@ -1,50 +1,41 @@
 import { motion } from "framer-motion";
 import { MessageCircle, Phone } from "lucide-react";
-import type { Lead } from "@/types";
-import { Avatar, Card, Checkbox, LeadStatusBadge, Pagination, Table, Td, Th, Tr, FloatingMenu } from "@/components/ui";
+import type { LeadRow } from "@/data/db";
+import type { ServiceRow, StaffDirRow } from "@/data/api/appointments";
+import { Avatar, Card, FloatingMenu, Pagination, Table, Td, Th, Tr } from "@/components/ui";
 import { formatDate, formatDateShort, formatPhone, timeAgo } from "@/lib/utils";
-import { IconLink, LeadSourceBadge, leadMenuEntries } from "./LeadBits";
-import { leadWhatsappHref, type LeadActions } from "./leadUtils";
 import { telHref } from "@/lib/contact";
+import { istDate } from "@/features/appointments/schedule";
+import { FollowUpChip, IconLink, LeadSourceBadge, LeadStatusBadge, leadMenuEntries, type LeadActions } from "./LeadBits";
+import { leadTopic, leadWhatsappHref, serviceName, staffName } from "./leadUtils";
 
 interface ListProps {
-  rows: Lead[];
+  rows: LeadRow[];
   total: number;
   page: number;
+  pageSize: number;
   onPage: (p: number) => void;
   actions: LeadActions;
   clinicName: string;
+  services: ServiceRow[];
+  staff: StaffDirRow[];
+  today: string;
 }
 
-interface TableProps extends ListProps {
-  selected: ReadonlySet<string>;
-  onToggle: (id: string) => void;
-  onTogglePage: (select: boolean) => void;
-}
-
-/* ------------------------------------------------------------ desktop */
-
-export function LeadsTable({ rows, total, page, onPage, actions, clinicName, selected, onToggle, onTogglePage }: TableProps) {
-  const allOnPage = rows.length > 0 && rows.every((l) => selected.has(l.id));
+export function LeadsTable({ rows, total, page, pageSize, onPage, actions, clinicName, services, staff, today }: ListProps) {
   return (
     <Card className="overflow-hidden">
       <Table>
         <thead>
           <tr>
-            <Th className="w-10 pr-0!">
-              <Checkbox
-                checked={allOnPage}
-                onChange={(v) => onTogglePage(v)}
-                label={<span className="sr-only">Select all leads on this page</span>}
-              />
-            </Th>
             <Th>Lead</Th>
             <Th>Contact</Th>
-            <Th>Concern</Th>
+            <Th>Enquiry</Th>
             <Th>Source</Th>
-            <Th className="hidden xl:table-cell">Preferred</Th>
             <Th>Status</Th>
-            <Th className="hidden lg:table-cell">Created</Th>
+            <Th className="hidden xl:table-cell">Assigned</Th>
+            <Th className="hidden lg:table-cell">Follow-up</Th>
+            <Th className="hidden 2xl:table-cell">Created</Th>
             <Th className="w-[1%]">
               <span className="sr-only">Actions</span>
             </Th>
@@ -52,62 +43,52 @@ export function LeadsTable({ rows, total, page, onPage, actions, clinicName, sel
         </thead>
         <tbody>
           {rows.map((l, i) => {
-            const isSel = selected.has(l.id);
+            const svc = serviceName(services, l.service_id);
             return (
-              <Tr
-                key={l.id}
-                onClick={() => actions.open(l.id)}
-                selected={isSel}
-                className="animate-fade-up"
-                style={{ animationDelay: `${Math.min(i, 12) * 18}ms` }}
-              >
-                <Td className="w-10 pr-0!" onClick={(e) => e.stopPropagation()}>
-                  <Checkbox checked={isSel} onChange={() => onToggle(l.id)} label={<span className="sr-only">Select {l.name}</span>} />
-                </Td>
+              <Tr key={l.id} onClick={() => actions.open(l.id)} className="animate-fade-up" style={{ animationDelay: `${Math.min(i, 12) * 18}ms` }}>
                 <Td>
                   <div className="flex min-w-[180px] items-center gap-3">
-                    <Avatar name={l.name} size="sm" />
+                    <Avatar name={l.full_name} size="sm" />
                     <div className="min-w-0">
-                      <p className="truncate font-medium text-ink-900">{l.name}</p>
-                      <p className="font-mono text-[11px] tracking-tight text-ink-400">{l.id}</p>
+                      <p className="truncate font-medium text-ink-900">{l.full_name}</p>
+                      <p className="font-mono text-[11px] tracking-tight text-ink-400">{l.lead_no}</p>
                     </div>
                   </div>
                 </Td>
                 <Td>
-                  <p className="whitespace-nowrap text-ink-800 tabular">{formatPhone(l.phone)}</p>
+                  <p className="whitespace-nowrap text-ink-800 tabular">{formatPhone(l.phone_e164)}</p>
                   <p className="max-w-[200px] truncate text-[12px] text-ink-400">{l.email ?? "No email"}</p>
                 </Td>
                 <Td>
-                  <span className="line-clamp-2 max-w-[200px] text-ink-700">{l.concern}</span>
+                  <p className="line-clamp-1 max-w-[220px] text-ink-700">{svc ?? leadTopic(l)}</p>
+                  {(l.concern && svc) || l.preferred_date ? (
+                    <p className="max-w-[220px] truncate text-[12px] text-ink-400">
+                      {l.preferred_date ? `Prefers ${formatDateShort(l.preferred_date)}${l.preferred_time_window ? `, ${l.preferred_time_window}` : ""}` : l.concern}
+                    </p>
+                  ) : null}
                 </Td>
                 <Td>
                   <LeadSourceBadge source={l.source} />
                 </Td>
-                <Td className="hidden whitespace-nowrap xl:table-cell">
-                  {l.preferredDate || l.preferredTime ? (
-                    <>
-                      <p className="text-ink-800">{l.preferredDate ? formatDateShort(l.preferredDate) : "Any day"}</p>
-                      <p className="text-[12px] text-ink-400">{l.preferredTime ?? "Any time"}</p>
-                    </>
-                  ) : (
-                    <span className="text-ink-300">—</span>
-                  )}
-                </Td>
                 <Td>
                   <LeadStatusBadge status={l.status} />
                 </Td>
-                <Td className="hidden whitespace-nowrap lg:table-cell">
-                  <span title={formatDate(l.createdAt)} className="text-[12.5px] text-ink-500">
-                    {timeAgo(l.createdAt)}
+                <Td className="hidden whitespace-nowrap xl:table-cell">
+                  {l.assigned_to ? <span className="text-[12.5px] text-ink-700">{staffName(staff, l.assigned_to) ?? "—"}</span> : <span className="text-ink-300">—</span>}
+                </Td>
+                <Td className="hidden lg:table-cell">{l.follow_up_date ? <FollowUpChip lead={l} today={today} /> : <span className="text-ink-300">—</span>}</Td>
+                <Td className="hidden whitespace-nowrap 2xl:table-cell">
+                  <span title={formatDate(istDate(l.created_at))} className="text-[12.5px] text-ink-500">
+                    {timeAgo(l.created_at)}
                   </span>
                 </Td>
                 <Td className="w-[1%] py-0!" onClick={(e) => e.stopPropagation()}>
                   <div className="flex items-center justify-end gap-0.5">
                     <div className="flex items-center gap-0.5 transition-opacity duration-150 lg:opacity-0 lg:group-hover:opacity-100 lg:focus-within:opacity-100">
-                      <IconLink href={telHref(l.phone)} label={`Call ${l.name}`} icon={Phone} />
-                      <IconLink href={leadWhatsappHref(l, clinicName)} label={`WhatsApp ${l.name}`} icon={MessageCircle} external />
+                      <IconLink href={telHref(l.phone_e164)} label={`Call ${l.full_name}`} icon={Phone} />
+                      <IconLink href={leadWhatsappHref(l, clinicName)} label={`WhatsApp ${l.full_name}`} icon={MessageCircle} external />
                     </div>
-                    <FloatingMenu label={`Actions for ${l.name}`} entries={leadMenuEntries(l, actions)} />
+                    <FloatingMenu label={`Actions for ${l.full_name}`} entries={leadMenuEntries(l, actions)} />
                   </div>
                 </Td>
               </Tr>
@@ -115,14 +96,12 @@ export function LeadsTable({ rows, total, page, onPage, actions, clinicName, sel
           })}
         </tbody>
       </Table>
-      <Pagination total={total} page={page} onChange={onPage} className="border-t-0" />
+      <Pagination total={total} page={page} pageSize={pageSize} onChange={onPage} noun="leads" className="border-t-0" />
     </Card>
   );
 }
 
-/* ------------------------------------------------------------- mobile */
-
-export function LeadsCardList({ rows, total, page, onPage, actions, clinicName }: ListProps) {
+export function LeadsCardList({ rows, total, page, pageSize, onPage, actions, clinicName, services, today }: ListProps) {
   return (
     <div>
       <div className="space-y-2.5">
@@ -136,6 +115,7 @@ export function LeadsCardList({ rows, total, page, onPage, actions, clinicName }
             tabIndex={0}
             onClick={() => actions.open(l.id)}
             onKeyDown={(e) => {
+              if (e.target !== e.currentTarget) return;
               if (e.key === "Enter" || e.key === " ") {
                 e.preventDefault();
                 actions.open(l.id);
@@ -144,27 +124,26 @@ export function LeadsCardList({ rows, total, page, onPage, actions, clinicName }
             className="rounded-2xl bg-surface p-4 shadow-card transition-shadow active:shadow-card-hover"
           >
             <div className="flex items-start gap-3">
-              <Avatar name={l.name} size="md" />
+              <Avatar name={l.full_name} size="md" />
               <div className="min-w-0 flex-1">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <p className="truncate text-[14px] font-semibold text-ink-900">{l.name}</p>
+                    <p className="truncate text-[14px] font-semibold text-ink-900">{l.full_name}</p>
                     <p className="text-[12px] text-ink-500 tabular">
-                      {formatPhone(l.phone)} <span className="text-ink-300">·</span> <span className="font-mono text-[11px] text-ink-400">{l.id}</span>
+                      {formatPhone(l.phone_e164)} <span className="text-ink-300">·</span> <span className="font-mono text-[11px] text-ink-400">{l.lead_no}</span>
                     </p>
                   </div>
                   <LeadStatusBadge status={l.status} size="sm" />
                 </div>
-                <p className="mt-2 truncate text-[13px] text-ink-700">{l.concern}</p>
-                <div className="mt-2.5 flex items-center gap-2">
+                <p className="mt-2 truncate text-[13px] text-ink-700">{serviceName(services, l.service_id) ?? leadTopic(l)}</p>
+                <div className="mt-2.5 flex flex-wrap items-center gap-2">
                   <LeadSourceBadge source={l.source} />
-                  <span className="text-[12px] text-ink-400" title={formatDate(l.createdAt)}>
-                    {timeAgo(l.createdAt)}
-                  </span>
+                  <FollowUpChip lead={l} today={today} />
+                  <span className="text-[12px] text-ink-400">{timeAgo(l.created_at)}</span>
                   <div className="-mr-1.5 ml-auto flex items-center" onClick={(e) => e.stopPropagation()}>
-                    <IconLink href={telHref(l.phone)} label={`Call ${l.name}`} icon={Phone} />
-                    <IconLink href={leadWhatsappHref(l, clinicName)} label={`WhatsApp ${l.name}`} icon={MessageCircle} external />
-                    <FloatingMenu label={`Actions for ${l.name}`} entries={leadMenuEntries(l, actions, { moveTo: true })} />
+                    <IconLink href={telHref(l.phone_e164)} label={`Call ${l.full_name}`} icon={Phone} />
+                    <IconLink href={leadWhatsappHref(l, clinicName)} label={`WhatsApp ${l.full_name}`} icon={MessageCircle} external />
+                    <FloatingMenu label={`Actions for ${l.full_name}`} entries={leadMenuEntries(l, actions, { moveTo: true })} />
                   </div>
                 </div>
               </div>
@@ -173,7 +152,7 @@ export function LeadsCardList({ rows, total, page, onPage, actions, clinicName }
         ))}
       </div>
       <Card className="mt-3 overflow-hidden">
-        <Pagination total={total} page={page} onChange={onPage} className="border-t-0" />
+        <Pagination total={total} page={page} pageSize={pageSize} onChange={onPage} noun="leads" className="border-t-0" />
       </Card>
     </div>
   );

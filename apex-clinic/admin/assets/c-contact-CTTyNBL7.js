@@ -1,0 +1,1 @@
+const n=t=>t.replace(/\D/g,"").slice(-10);function o(t){return`tel:+91${n(t)}`}function r(t,e){return`https://wa.me/91${n(t)}${e?`?text=${encodeURIComponent(e)}`:""}`}function a(t){return`mailto:${t.split("@").map(encodeURIComponent).join("@")}`}export{a as m,o as t,r as w};

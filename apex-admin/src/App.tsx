@@ -1,19 +1,21 @@
-import { lazy, Suspense } from "react";
+import { Suspense } from "react";
 import { HashRouter, Navigate, Route, Routes } from "react-router-dom";
-import { AuthProvider, RequireAuth } from "@/auth";
-import { DataProvider } from "@/data/store";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { AuthProvider, RequireArea, RequireAuth } from "@/auth";
 import { ToastProvider } from "@/components/ui";
 import { AppLayout } from "@/components/layout/AppLayout";
+import { NAV } from "@/components/layout/nav";
+import { supabaseConfigured } from "@/lib/supabase";
+import { AVAILABLE_PATHS, PAGE_COMPONENTS } from "@/routes";
 import Login from "@/pages/Login";
+import SetupRequired from "@/pages/SetupRequired";
 
-/* Each module is owned by one developer; routes are lazy-loaded to keep the first paint light. */
-const Overview = lazy(() => import("@/pages/overview/OverviewPage"));
-const Leads = lazy(() => import("@/pages/leads/LeadsPage"));
-const Appointments = lazy(() => import("@/pages/appointments/AppointmentsPage"));
-const Patients = lazy(() => import("@/pages/patients/PatientsPage"));
-const Payments = lazy(() => import("@/pages/payments/PaymentsPage"));
-const Reports = lazy(() => import("@/pages/reports/ReportsPage"));
-const Settings = lazy(() => import("@/pages/settings/SettingsPage"));
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: { staleTime: 30_000, refetchOnWindowFocus: true, retry: 1 },
+    mutations: { retry: 0 },
+  },
+});
 
 function PageFallback() {
   return (
@@ -30,48 +32,43 @@ function PageFallback() {
 }
 
 export default function App() {
+  if (!supabaseConfigured) return <SetupRequired />;
   return (
-    <HashRouter>
-      <ToastProvider>
-        <DataProvider>
+    <QueryClientProvider client={queryClient}>
+      <HashRouter>
+        <ToastProvider>
           <AuthProvider>
-            <Routes>
-              <Route path="/login" element={<Login />} />
-              <Route
-                element={
-                  <RequireAuth>
-                    <AppLayout />
-                  </RequireAuth>
-                }
-              >
-                {[
-                  ["/", Overview],
-                  ["/leads", Leads],
-                  ["/appointments", Appointments],
-                  ["/patients", Patients],
-                  ["/payments", Payments],
-                  ["/reports", Reports],
-                  ["/settings", Settings],
-                ].map(([path, Comp]) => {
-                  const C = Comp as React.ComponentType;
-                  return (
-                    <Route
-                      key={path as string}
-                      path={path as string}
-                      element={
-                        <Suspense fallback={<PageFallback />}>
-                          <C />
-                        </Suspense>
-                      }
-                    />
-                  );
-                })}
-                <Route path="*" element={<Navigate to="/" replace />} />
-              </Route>
-            </Routes>
-          </AuthProvider>
-        </DataProvider>
-      </ToastProvider>
-    </HashRouter>
+              <Routes>
+                <Route path="/login" element={<Login />} />
+                <Route
+                  element={
+                    <RequireAuth>
+                      <AppLayout />
+                    </RequireAuth>
+                  }
+                >
+                  {NAV.filter((n) => AVAILABLE_PATHS.has(n.to)).map((n) => {
+                    const Page = PAGE_COMPONENTS[n.to];
+                    return (
+                      <Route
+                        key={n.to}
+                        path={n.to}
+                        element={
+                          <RequireArea area={n.area}>
+                            <Suspense fallback={<PageFallback />}>
+                              <Page />
+                            </Suspense>
+                          </RequireArea>
+                        }
+                      />
+                    );
+                  })}
+                  <Route path="*" element={<Navigate to="/" replace />} />
+                </Route>
+              </Routes>
+            </AuthProvider>
+        </ToastProvider>
+      </HashRouter>
+    </QueryClientProvider>
   );
 }

@@ -1,20 +1,40 @@
 /* Small building blocks shared by the leads table, board and panel. */
 import type { ReactNode } from "react";
-import { CalendarPlus, Eye, Globe, Pencil, Trash2, UserCheck, UserRound, type LucideIcon } from "lucide-react";
-import { LEAD_STATUSES, type Lead, type LeadSource, type LeadStatus } from "@/types";
+import { Archive, ArchiveRestore, BellRing, CalendarPlus, Eye, Globe, Pencil, Trash2, UserCheck, UserRound, XCircle, type LucideIcon } from "lucide-react";
+import type { LeadRow, LeadSource, LeadStatus } from "@/data/db";
+import { LEAD_STATUSES } from "@/data/api/leads";
 import { Badge, type FloatingMenuEntry } from "@/components/ui";
-import { LEAD_STATUS_TONE, SOURCE_TONE } from "@/lib/status";
-import { cn } from "@/lib/utils";
-import { TONE_DOT, type LeadActions } from "./leadUtils";
+import { cn, formatDateShort } from "@/lib/utils";
+import { LEAD_STATUS_LABEL, LEAD_STATUS_TONE, SOURCE_LABEL, SOURCE_TONE, TONE_DOT, followUpState } from "./leadUtils";
 
-/* ------------------------------------------------------------ badges */
+/** Every action a row, card or panel can trigger; implemented once by LeadsPage. */
+export interface LeadActions {
+  canWrite: boolean;
+  isAdmin: boolean;
+  open(id: string): void;
+  edit(lead: LeadRow): void;
+  schedule(lead: LeadRow): void;
+  convert(lead: LeadRow): void;
+  /** Applies the module rules: converted → convert flow, scheduled → booking, lost → reason. */
+  changeStatus(lead: LeadRow, status: LeadStatus): void;
+  archive(lead: LeadRow, archived: boolean): void;
+  remove(lead: LeadRow): void;
+  viewPatient(patientId: string): void;
+}
 
-/** SourceBadge with a tiny globe for website enquiries. */
+export function LeadStatusBadge({ status, size }: { status: LeadStatus; size?: "sm" | "md" }) {
+  return (
+    <Badge tone={LEAD_STATUS_TONE[status]} dot size={size}>
+      {LEAD_STATUS_LABEL[status]}
+    </Badge>
+  );
+}
+
 export function LeadSourceBadge({ source, size = "sm" }: { source: LeadSource; size?: "sm" | "md" }) {
   return (
     <Badge tone={SOURCE_TONE[source]} size={size}>
-      {source === "Website" && <Globe size={11} strokeWidth={2.2} aria-hidden className="-ml-0.5" />}
-      {source}
+      {source === "website" && <Globe size={11} strokeWidth={2.2} aria-hidden className="-ml-0.5" />}
+      {SOURCE_LABEL[source]}
     </Badge>
   );
 }
@@ -23,7 +43,24 @@ export function StatusDot({ status, className }: { status: LeadStatus; className
   return <span aria-hidden className={cn("inline-block h-2 w-2 shrink-0 rounded-full", TONE_DOT[LEAD_STATUS_TONE[status]], className)} />;
 }
 
-/* ------------------------------------------------------------- links */
+/** Follow-up date chip: rose when overdue, amber when due today. */
+export function FollowUpChip({ lead, today }: { lead: Pick<LeadRow, "status" | "follow_up_date">; today?: string }) {
+  const state = followUpState(lead, today);
+  if (!lead.follow_up_date) return null;
+  return (
+    <span
+      title={state === "overdue" ? "Follow-up overdue" : state === "today" ? "Follow up today" : "Follow-up date"}
+      className={cn(
+        "inline-flex h-5 items-center gap-1 whitespace-nowrap rounded-full px-2 text-[11px] font-medium tabular",
+        state === "overdue" ? "bg-rose-50 text-rose-700 ring-1 ring-inset ring-rose-600/15" : state === "today" ? "bg-amber-50 text-amber-800 ring-1 ring-inset ring-amber-600/15" : "bg-muted text-ink-600",
+      )}
+    >
+      <BellRing size={10.5} />
+      {state === "overdue" ? "Overdue · " : state === "today" ? "Today · " : ""}
+      {formatDateShort(lead.follow_up_date)}
+    </span>
+  );
+}
 
 /** Icon-only anchor sized like Button icon-sm (tel:, wa.me, mailto:). */
 export function IconLink({ href, label, icon: Icon, external }: { href: string; label: string; icon: LucideIcon; external?: boolean }) {
@@ -43,24 +80,10 @@ export function IconLink({ href, label, icon: Icon, external }: { href: string; 
 }
 
 /** Anchor styled like a secondary sm Button, for real links (tel:, wa.me, mailto:). */
-export function ActionLink({
-  href,
-  icon: Icon,
-  children,
-  external,
-  disabled,
-  title,
-}: {
-  href?: string;
-  icon: LucideIcon;
-  children: ReactNode;
-  external?: boolean;
-  disabled?: boolean;
-  title?: string;
-}) {
+export function ActionLink({ href, icon: Icon, children, external, title }: { href?: string; icon: LucideIcon; children: ReactNode; external?: boolean; title?: string }) {
   const cls =
     "inline-flex h-8 select-none items-center gap-1.5 whitespace-nowrap rounded-lg bg-white px-3 text-[13px] font-medium text-ink-800 shadow-[0_1px_2px_rgb(15_23_42/0.05),0_0_0_1px_var(--color-line-strong)] transition-[background,color] duration-150 hover:bg-canvas hover:text-ink-900";
-  if (disabled || !href) {
+  if (!href) {
     return (
       <span aria-disabled="true" title={title} className={cn(cls, "pointer-events-none opacity-50")}>
         <Icon size={14} strokeWidth={2} />
@@ -76,29 +99,35 @@ export function ActionLink({
   );
 }
 
-/* --------------------------------------------------- lead menu entries */
-
-export function statusEntries(lead: Lead, actions: LeadActions, opts: { confirmConvert?: boolean } = {}): FloatingMenuEntry[] {
+export function statusEntries(lead: LeadRow, actions: LeadActions): FloatingMenuEntry[] {
   return LEAD_STATUSES.filter((s) => s !== lead.status).map((s) => ({
-    label: s === "Converted" ? "Converted (patient)" : s,
+    label: s === "converted" ? "Converted (patient)…" : s === "lost" ? "Lost…" : s === "appointment_scheduled" ? "Schedule appointment…" : LEAD_STATUS_LABEL[s],
     dot: TONE_DOT[LEAD_STATUS_TONE[s]],
-    onClick: () => actions.changeStatus(lead, s, opts),
+    onClick: () => actions.changeStatus(lead, s),
   }));
 }
 
-/** The ⋯ menu used on table rows, mobile cards and board cards. */
-export function leadMenuEntries(lead: Lead, actions: LeadActions, opts: { moveTo?: boolean } = {}): FloatingMenuEntry[] {
-  const entries: FloatingMenuEntry[] = [
-    { label: "View details", icon: Eye, onClick: () => actions.open(lead.id) },
-    { label: "Edit lead", icon: Pencil, onClick: () => actions.edit(lead) },
-    { label: "Schedule appointment", icon: CalendarPlus, onClick: () => actions.schedule(lead) },
-    lead.patientId
-      ? { label: "View patient", icon: UserRound, onClick: () => actions.viewPatient(lead.patientId as string) }
-      : { label: "Convert to patient", icon: UserCheck, onClick: () => actions.convert(lead) },
-  ];
-  if (opts.moveTo) {
-    entries.push({ kind: "heading", label: "Move to", divider: true }, ...statusEntries(lead, actions, { confirmConvert: false }));
+/** The ⋯ menu used on table rows, cards and board cards. */
+export function leadMenuEntries(lead: LeadRow, actions: LeadActions, opts: { moveTo?: boolean } = {}): FloatingMenuEntry[] {
+  const entries: FloatingMenuEntry[] = [{ label: "View details", icon: Eye, onClick: () => actions.open(lead.id) }];
+  if (actions.canWrite) {
+    entries.push({ label: "Edit lead", icon: Pencil, onClick: () => actions.edit(lead) });
+    if (lead.status !== "converted" && lead.status !== "lost")
+      entries.push({ label: "Schedule appointment", icon: CalendarPlus, onClick: () => actions.schedule(lead) });
   }
-  entries.push({ label: "Delete lead", icon: Trash2, danger: true, divider: true, onClick: () => actions.remove([lead]) });
+  if (lead.patient_id) entries.push({ label: "View patient", icon: UserRound, onClick: () => actions.viewPatient(lead.patient_id as string) });
+  else if (actions.canWrite) entries.push({ label: "Convert to patient", icon: UserCheck, onClick: () => actions.convert(lead) });
+  if (actions.canWrite && lead.status !== "lost" && lead.status !== "converted")
+    entries.push({ label: "Mark lost…", icon: XCircle, onClick: () => actions.changeStatus(lead, "lost") });
+  if (opts.moveTo && actions.canWrite && lead.status !== "converted") {
+    entries.push({ kind: "heading", label: "Move to", divider: true }, ...statusEntries(lead, actions));
+  }
+  if (actions.canWrite)
+    entries.push(
+      lead.archived_at
+        ? { label: "Restore from archive", icon: ArchiveRestore, divider: true, onClick: () => actions.archive(lead, false) }
+        : { label: "Archive", icon: Archive, divider: true, onClick: () => actions.archive(lead, true) },
+    );
+  if (actions.isAdmin) entries.push({ label: "Delete permanently", icon: Trash2, danger: true, onClick: () => actions.remove(lead) });
   return entries;
 }

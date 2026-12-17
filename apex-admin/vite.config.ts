@@ -24,6 +24,7 @@ export default defineConfig({
           motion: ["framer-motion"],
           charts: ["recharts"],
           forms: ["react-hook-form", "zod", "@hookform/resolvers"],
+          data: ["@supabase/supabase-js", "@tanstack/react-query"],
           icons: ["lucide-react"],
         },
       },

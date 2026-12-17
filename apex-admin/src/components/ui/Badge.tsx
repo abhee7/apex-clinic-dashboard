@@ -1,6 +1,5 @@
 import type { ReactNode } from "react";
-import type { AppointmentStatus, LeadSource, LeadStatus, PaymentStatus } from "@/types";
-import { APPOINTMENT_STATUS_TONE, LEAD_STATUS_TONE, PAYMENT_STATUS_TONE, SOURCE_TONE, type BadgeTone } from "@/lib/status";
+import type { BadgeTone } from "@/lib/status";
 import { cn } from "@/lib/utils";
 
 const tones: Record<BadgeTone, { wrap: string; dot: string }> = {
@@ -42,17 +41,4 @@ export function Badge({
       {children}
     </span>
   );
-}
-
-export function LeadStatusBadge({ status, size }: { status: LeadStatus; size?: "sm" | "md" }) {
-  return <Badge tone={LEAD_STATUS_TONE[status]} dot size={size}>{status}</Badge>;
-}
-export function AppointmentStatusBadge({ status, size }: { status: AppointmentStatus; size?: "sm" | "md" }) {
-  return <Badge tone={APPOINTMENT_STATUS_TONE[status]} dot size={size}>{status}</Badge>;
-}
-export function PaymentStatusBadge({ status, size }: { status: PaymentStatus; size?: "sm" | "md" }) {
-  return <Badge tone={PAYMENT_STATUS_TONE[status]} dot size={size}>{status}</Badge>;
-}
-export function SourceBadge({ source, size = "sm" }: { source: LeadSource; size?: "sm" | "md" }) {
-  return <Badge tone={SOURCE_TONE[source]} size={size}>{source}</Badge>;
 }
