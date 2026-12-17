@@ -1,0 +1,19 @@
+{
+  "name": "apex-supabase-tests",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Database (PGlite) and Edge Function validation tests for the APEX clinic Supabase backend. Not deployed.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.6"
+  },
+  "scripts": {
+    "test": "node --test --experimental-strip-types --test-concurrency=1 \"tests/**/*.test.mjs\"",
+    "test:db": "node --test --test-concurrency=1 \"tests/db/*.test.mjs\"",
+    "test:unit": "node --test --experimental-strip-types \"tests/unit/*.test.mjs\""
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.6.0",
+    "zod": "3.23.8"
+  }
+}

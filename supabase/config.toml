@@ -1,0 +1,71 @@
+# Supabase CLI configuration for the APEX clinic backend.
+# Used by `supabase start` (local) and `supabase functions deploy`.
+# Hosted-project Auth settings must ALSO be set in the dashboard (see README).
+
+project_id = "apex-clinic"
+
+[api]
+enabled = true
+port = 54321
+schemas = ["public", "graphql_public"]
+extra_search_path = ["public", "extensions"]
+max_rows = 1000
+
+[db]
+port = 54322
+major_version = 15
+
+[db.seed]
+# Configuration only (services, templates, settings). Never demo data.
+enabled = true
+sql_paths = ["./seed-config.sql"]
+
+[storage]
+enabled = true
+file_size_limit = "10MiB"
+
+[auth]
+enabled = true
+# The admin SPA (GitHub Pages). Replace with your exact URL.
+site_url = "https://abhee7.github.io/apex-clinic-dashboard/apex-clinic/admin/"
+additional_redirect_urls = [
+  "https://abhee7.github.io/apex-clinic-dashboard/apex-clinic/admin/",
+  "http://localhost:5173/"
+]
+# 1 hour access tokens; refresh tokens rotate.
+jwt_expiry = 3600
+enable_refresh_token_rotation = true
+refresh_token_reuse_interval = 10
+# Invite-only: no public sign-ups.
+enable_signup = false
+enable_anonymous_sign_ins = false
+minimum_password_length = 10
+password_requirements = "lower_upper_letters_digits"
+
+[auth.email]
+enable_signup = false
+double_confirm_changes = true
+enable_confirmations = true
+secure_password_change = true
+
+[auth.sms]
+enable_signup = false
+
+[edge_runtime]
+enabled = true
+policy = "per_worker"
+
+# Public website form: no Supabase JWT is sent (the site has no key).
+[functions.public-enquiry]
+verify_jwt = false
+import_map = "./functions/public-enquiry/deno.json"
+
+[functions.staff-admin]
+verify_jwt = true
+
+[functions.whatsapp-send]
+verify_jwt = true
+
+# Meta calls this endpoint; authenticity is checked with X-Hub-Signature-256.
+[functions.whatsapp-webhook]
+verify_jwt = false

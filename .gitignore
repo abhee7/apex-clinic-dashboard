@@ -1,5 +1,14 @@
 # Dashboard source build tooling (built output is committed to apex-clinic/admin for GitHub Pages)
 apex-admin/node_modules/
 apex-admin/dist/
+supabase/node_modules/
+supabase/.temp/
 *.log
 .DS_Store
+Thumbs.db
+
+# Local configuration and secrets: never commit. Only the *.example templates are tracked.
+.env
+.env.*
+!.env.example
+*.local

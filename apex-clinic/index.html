@@ -763,8 +763,21 @@ table.t a{font-weight:700}
 a.fchip{display:inline-flex;align-items:center;text-decoration:none;color:var(--ink)}
 .fchip[aria-current=page]{background:var(--sel);border-color:var(--sel);color:var(--selInk)}
 .drawer #drawerLinks>a.d2{font-size:17px;padding:10px 2px;color:var(--muted)}
-.drawer #drawerLinks>a.dlogin{border:0;font:600 14px/1.4 "Manrope",system-ui,sans-serif;color:var(--muted);text-decoration:underline;text-underline-offset:3px;padding:16px 2px 0;align-self:flex-start}
-.ftr a.dlogin{color:var(--onEmMuted);text-decoration:underline;text-underline-offset:3px}
+/* ---------- production enquiry form: states, honeypot, security check ---------- */
+.pillset .opt-l{font-weight:500;color:var(--muted)}
+.fhint{margin:0;font-size:13.5px;color:var(--muted)}
+.notice.off{background:var(--goldSoft);color:var(--ink);border-left:3px solid var(--gold);border-radius:0 12px 12px 0}
+.fmsg{display:grid;gap:4px;font-size:14.5px;border:1.5px solid var(--err);border-radius:12px;padding:12px 14px;background:color-mix(in srgb,var(--err) 6%,var(--paper))}
+.fmsg:empty{display:none}
+.fmsg:focus{outline:none;box-shadow:0 0 0 4px color-mix(in srgb,var(--err) 18%,transparent)}
+.btn:disabled{opacity:.6;cursor:not-allowed;transform:none}
+.btn.busy:disabled{opacity:.85;cursor:progress}
+.spin{flex:none;width:18px;height:18px;border-radius:50%;border:2.5px solid currentColor;border-right-color:transparent;animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.spin{animation-duration:2.4s}}
+.tsw{min-height:65px}
+/* honeypot: off-screen (not display:none, so simple bots still fill it), hidden from assistive tech and the tab order */
+.hp{position:absolute!important;left:-10000px;top:auto;width:1px;height:1px;overflow:hidden}
 
 </style>
 </head>
@@ -879,10 +892,16 @@ const SITE = {
   instaHandle: "@dr.prernaa.md_skincare",
   fee: "₹500",
   /* 0 = Sunday. [open hour, close hour] in 24h, IST */
-  hours: [null, [12, 21], [12, 21], [12, 21], [12, 21], [12, 21], [11, 21]]
+  hours: [null, [12, 21], [12, 21], [12, 21], [12, 21], [12, 21], [11, 21]],
+  /* Consultation requests. Both values are PUBLIC and are filled in at deploy time; never put a secret here.
+     enquiryEndpoint: the Supabase Edge Function URL, e.g. "https://<project>.supabase.co/functions/v1/public-enquiry".
+       While it is empty the form says online requests are not switched on yet and offers Call / WhatsApp instead.
+     turnstileSiteKey: the Cloudflare Turnstile SITE key (the public one, not the secret key). Empty = no Turnstile. */
+  enquiryEndpoint: "",
+  turnstileSiteKey: ""
 };
 
-/* Preview mode: ribbon, draft tags and on-device enquiry inbox. Set to false for launch. */
+/* Preview mode: ribbon and draft tags. Set to false for launch. */
 const PREVIEW = true;
 const TEAM = { name: "Parth Patil and team", wa: "919022367479", phoneDisp: "+91 90223 67479" };
 
@@ -1343,16 +1362,17 @@ const PLAN = {
   "microblading": [2, 42, 28], "intimate-peel": [4, 18, 5]
 };
 
-/* ---------- Consultation form: values shared with the clinic dashboard ----------
-   Must match SERVICES, GENDERS and PREFERRED_TIMES in apex-admin/src/types.ts exactly.
-   Enquiries are saved to localStorage["apex.leads"], which the dashboard at ./admin/ imports. */
+/* ---------- Consultation form: values the enquiry endpoint accepts ----------
+   SERVICES, GENDERS (values) and PREFERRED_TIMES must match the server's lists exactly (en dashes, U+2013).
+   Enquiries are POSTed to SITE.enquiryEndpoint; nothing from the form is stored in this browser. */
 const SERVICES = [
   "Acne and Pimple Treatment", "Acne Scar Treatment", "Pigmentation Treatment", "Melasma Treatment",
   "Hair Fall Consultation", "Dandruff and Scalp Treatment", "Skin Allergy Consultation", "Eczema and Psoriasis Consultation",
   "Anti-Aging Treatment", "Chemical Peels", "Laser Hair Reduction", "Skin Rejuvenation",
   "Mole and Wart Consultation", "Cosmetic Dermatology", "General Skin Consultation"
 ];
-const GENDERS = ["Female", "Male", "Other"];
+/* [value sent to the server, label shown] */
+const GENDERS = [["female", "Female"], ["male", "Male"], ["other", "Other"], ["prefer_not_to_say", "Prefer not to say"]];
 const PREFERRED_TIMES = ["11 AM – 1 PM", "1 PM – 4 PM", "4 PM – 7 PM", "7 PM – 9 PM", "Any time"];
 /* hour each window ends (24h, IST), to stop a window that has already passed today */
 const PT_END = { "11 AM – 1 PM": 13, "1 PM – 4 PM": 16, "4 PM – 7 PM": 19, "7 PM – 9 PM": 21 };
@@ -1416,9 +1436,11 @@ const curPage = () => decodeURIComponent(location.hash.slice(1)) || "home";
 const RM = matchMedia("(prefers-reduced-motion: reduce)").matches;
 let activeObs = [], activeTimers = [], activeOff = [];
 
+/* tap counts only, and only after "Allow": event name, time, page and button position. Never a name, number, email or message. */
 function track(ev, data = {}) {
+  if (store.get("analytics", "") !== "yes") return;
   const evs = store.get("events", []);
-  evs.unshift({ ev, ts: Date.now(), page: curPage(), ...data });
+  evs.unshift({ ev, ts: Date.now(), page: curPage(), pos: String(data.pos || "").slice(0, 30), t: String(data.t || "").slice(0, 60) });
   store.set("events", evs.slice(0, 300));
 }
 function toast(msg) {
@@ -1518,7 +1540,10 @@ const sh = (title, sub, right = "") => `<div class="sh" data-r><div><span class=
 /* ================= consultation request (one form: patient, concern, preferred date and time) ================= */
 const BK = {};
 const HEARD = ["Google search", "Google Maps", "Instagram", "Friend or family", "Practo or Lybrate", "Another doctor", "Other"];
-const BK_FIELDS = ["name", "phone", "email", "age", "gender", "concern", "date", "time", "consent"];
+/* local error keys, in form (focus) order */
+const BK_FIELDS = ["name", "phone", "email", "age", "gender", "concern", "service", "date", "time", "msg", "heard", "consent"];
+/* endpoint field key (400 "fields") -> local error key */
+const SRV_FIELD = { full_name: "name", phone: "phone", email: "email", age: "age", gender: "gender", concern: "concern", service: "service", preferred_date: "date", preferred_time: "time", message: "msg", heard_via: "heard", consent: "consent" };
 const EMAIL_RE = /^[^\s@<>()",;:]+@[^\s@<>()",;:]+\.[a-z]{2,}$/i;
 const pad2 = n => String(n).padStart(2, "0");
 /* calendar dates as "YYYY-MM-DD" from UTC-midnight timestamps of the IST date (no toISOString, no time-zone drift) */
@@ -1558,36 +1583,81 @@ function bookHTML(id, preset = "", modal = false) { BK[id] = { preset, modal }; 
 function bookInner(id) {
   const S = BK[id], close = `<button type="button" class="iconbtn" data-close="1" aria-label="Close">${ic("close")}</button>`;
   if (S.done) return (S.modal ? `<div class="hd" style="justify-content:flex-end">${close}</div>` : "") + S.done;
+  /* rendered_at: sent with the request so the server can spot forms filled in faster than a person could */
+  S.renderedAt = Date.now();
+  const live = !!SITE.enquiryEndpoint;
   const svc = presetService(S.preset), t0 = todayUTC(), db = (k, extra = "") => `id="${id}-${k}" aria-describedby="${id}-${k}-e"${extra}`;
   const err = k => `<div class="ferr" id="${id}-${k}-e"></div>`;
+  /* the privacy link opens in a new tab so a half-filled form is not lost */
+  const pLink = txt => `<a href="#privacy" target="_blank" rel="noopener">${txt}<span class="sr"> (opens in a new tab)</span></a>`;
   return `<div class="hd"><h3>${S.modal ? "Book a consultation" : "Your consultation request"}</h3>${S.modal ? close : `<span class="stepn">About a minute</span>`}</div>
-  <p style="margin:0">Tell us who the visit is for and when suits you. The clinic confirms the time by call or WhatsApp.</p>
+  <p style="margin:0">Tell us who the visit is for, what you would like help with and when suits you. This sends a request: the clinic confirms the time by call or WhatsApp.</p>
   <form class="bkf" data-bk="${id}" novalidate style="display:grid;gap:14px">
+    ${live ? "" : `<div class="notice off" id="${id}-off"><p><b>Online requests are not switched on yet.</b> Please call or WhatsApp the clinic to ask for a consultation time.</p>${helpBtns("form-off")}</div>`}
     <div class="bkg">
-      <div class="fld"><label for="${id}-name">Patient name</label><input class="inp" ${db("name")} name="name" autocomplete="name" maxlength="60" required>${err("name")}</div>
+      <div class="fld"><label for="${id}-name">Full name</label><input class="inp" ${db("name")} name="name" autocomplete="name" maxlength="80" required>${err("name")}</div>
       <div class="fld"><label for="${id}-phone">Mobile number</label><div class="phone"><span>+91</span><input class="inp" ${db("phone")} name="phone" inputmode="numeric" autocomplete="tel-national" maxlength="17" placeholder="10-digit mobile" required></div>${err("phone")}</div>
       <div class="fld"><label for="${id}-email">Email <span class="opt-l">(optional)</span></label><input class="inp" type="email" ${db("email")} name="email" autocomplete="email" inputmode="email" maxlength="100" spellcheck="false" autocapitalize="off">${err("email")}</div>
-      <div class="fld"><label for="${id}-age">Age</label><input class="inp" ${db("age")} name="age" inputmode="numeric" maxlength="3" autocomplete="off" placeholder="In years" required>${err("age")}</div>
-      <fieldset class="pillset full" id="${id}-gender"><legend>Gender</legend><div class="pills">${GENDERS.map((g, i) => `<label class="pill"><input type="radio" name="gender" value="${g}" id="${id}-gender-${i}" aria-describedby="${id}-gender-e" required><span>${g}</span></label>`).join("")}</div>${err("gender")}</fieldset>
-      <div class="fld full"><label for="${id}-concern">Main skin or hair concern</label><select class="inp" ${db("concern")} name="concern" required><option value="" ${svc ? "" : "selected"}>Choose the closest match</option>${SERVICES.map(s => `<option value="${esc(s)}" ${s === svc ? "selected" : ""}>${esc(s)}</option>`).join("")}</select>${err("concern")}</div>
+      <div class="fld"><label for="${id}-age">Age <span class="opt-l">(optional)</span></label><input class="inp" ${db("age")} name="age" inputmode="numeric" maxlength="3" autocomplete="off" placeholder="In years">${err("age")}</div>
+      <fieldset class="pillset full" id="${id}-gender"><legend>Gender <span class="opt-l">(optional)</span></legend><div class="pills">${GENDERS.map((g, i) => `<label class="pill"><input type="radio" name="gender" value="${g[0]}" id="${id}-gender-${i}" aria-describedby="${id}-gender-e"><span>${g[1]}</span></label>`).join("")}</div>${err("gender")}</fieldset>
+      <div class="fld full"><label for="${id}-concern">Main skin or hair concern</label><input class="inp" ${db("concern")} name="concern" maxlength="200" autocomplete="off" placeholder="In a few words, for example: pimple marks on cheeks, hair fall for 3 months" required>${err("concern")}</div>
+      <div class="fld full"><label for="${id}-service">Requested service</label><select class="inp" id="${id}-service" aria-describedby="${id}-service-h ${id}-service-e" name="service" required><option value="" ${svc ? "" : "selected"}>Choose the closest match</option>${SERVICES.map(s => `<option value="${esc(s)}" ${s === svc ? "selected" : ""}>${esc(s)}</option>`).join("")}</select><p class="fhint" id="${id}-service-h">Not sure? Choose General Skin Consultation and the doctor will advise.</p>${err("service")}</div>
       <div class="fld"><label for="${id}-date">Preferred date</label><input class="inp" type="date" ${db("date")} name="prefDate" min="${msYmd(t0)}" max="${msYmd(t0 + BOOK_AHEAD * DAY)}" required>${err("date")}</div>
       <div class="fld"><label for="${id}-time">Preferred time</label><select class="inp" ${db("time")} name="prefTime" required><option value="" selected>Choose a time</option>${PREFERRED_TIMES.map(p => `<option value="${esc(p)}">${esc(p)}</option>`).join("")}</select>${err("time")}</div>
       <div class="qd full"><span class="lab" id="${id}-qdl">Next open days</span><div class="qchips" role="group" aria-labelledby="${id}-qdl">${quickDays().map(q => `<button type="button" data-bkq="${id}|${q.v}" aria-pressed="false">${q.lab}</button>`).join("")}</div><p class="small muted" style="margin:0">Mon to Fri 12 PM to 9 PM, Sat 11 AM to 9 PM. The clinic is closed on Sundays.</p></div>
-      <div class="fld full"><label for="${id}-heard">How did you hear of us? <span class="opt-l">(optional)</span></label><select class="inp" id="${id}-heard" name="heard"><option value="">Prefer not to say</option>${HEARD.map(h => `<option>${h}</option>`).join("")}</select></div>
-      <div class="fld full"><label for="${id}-msg">Additional message <span class="opt-l">(optional; no medical reports here)</span></label><textarea class="inp" id="${id}-msg" name="msg" maxlength="500" style="min-height:72px"></textarea></div>
+      <div class="fld full"><label for="${id}-msg">Additional message <span class="opt-l">(optional; no medical reports here)</span></label><textarea class="inp" ${db("msg")} name="msg" maxlength="500" style="min-height:72px"></textarea>${err("msg")}</div>
+      <div class="fld full"><label for="${id}-heard">How did you hear about us? <span class="opt-l">(optional)</span></label><select class="inp" ${db("heard")} name="heard"><option value="">Prefer not to say</option>${HEARD.map(h => `<option>${h}</option>`).join("")}</select>${err("heard")}</div>
     </div>
-    <div class="notice"><p><b>How your details are used.</b> Only to reply to this request. They go to ${SITE.name} and nowhere else, and are deleted after 90 days if you do not become a patient. Withdraw consent any time on ${SITE.phoneDisp}. <a href="#privacy">Privacy notice</a></p></div>
-    <label class="consent"><input type="checkbox" name="consent" id="${id}-consent" aria-describedby="${id}-consent-e"><span>I agree to the clinic contacting me by phone, WhatsApp or email about this request.</span></label>${err("consent")}
-    <button class="btn btn-em" type="submit">${ic("send")}Send request</button>
-    ${PREVIEW ? `<p class="small" style="margin:0">Preview: requests are saved on this device and appear in the <a href="#front-desk">front desk view</a> and the <a href="./admin/">clinic dashboard</a>.</p>` : ""}
+    <div class="hp" aria-hidden="true"><label for="${id}-website">Website</label><input type="text" id="${id}-website" name="website" value="" tabindex="-1" autocomplete="off" aria-hidden="true"></div>
+    <div class="notice"><p><b>How your details are used.</b> Only to reply to this request. They are sent securely to ${SITE.name}'s enquiry system, hosted in India, and are deleted after 180 days if you do not become a patient. Withdraw consent any time on ${SITE.phoneDisp}. ${pLink("Privacy notice")}</p></div>
+    <label class="consent"><input type="checkbox" name="consent" id="${id}-consent" aria-describedby="${id}-consent-e" required><span>I have read the ${pLink("privacy notice")} and agree to the clinic using these details to contact me by phone, WhatsApp or email about this request.</span></label>${err("consent")}
+    ${SITE.turnstileSiteKey && live ? `<div class="tsw" data-ts="${id}"></div>` : ""}
+    <div class="fmsg" id="${id}-fmsg" tabindex="-1"></div>
+    <button class="btn btn-em" type="submit" ${live ? "" : `disabled aria-describedby="${id}-off"`}>${live ? `${ic("send")}<span>Send request</span>` : "Online requests coming soon"}</button>
   </form>`;
 }
-const redraw = id => { const el = document.getElementById(id); if (el) el.innerHTML = bookInner(id); };
+const redraw = id => { const el = document.getElementById(id); if (el) el.innerHTML = bookInner(id); tsMount(); };
+/* Call and WhatsApp, for when the online form is off or a request could not be sent */
+function helpBtns(pos) { return `<div class="btns" style="margin-top:10px">${callBtn("btn btn-line btn-sm", pos)}${waBtn(`Hi, I'd like to request a consultation at ${SITE.name}.`, "WhatsApp the clinic", pos, "btn btn-wa btn-sm")}</div>`; }
+/* form-level message above the button (error / 429 / network). Pass "" to clear. */
+function bkTop(id, html) {
+  const el = document.getElementById(id + "-fmsg"); if (!el) return;
+  el.innerHTML = html || "";
+  if (html) { el.focus({ preventScroll: true }); el.scrollIntoView({ block: "nearest", behavior: RM ? "auto" : "smooth" }); }
+}
+function bkBusy(f, on) {
+  f.setAttribute("aria-busy", String(on));
+  const b = f.querySelector("button[type=submit]"); if (!b) return;
+  b.disabled = on; b.classList.toggle("busy", on);
+  b.innerHTML = on ? `<span class="spin" aria-hidden="true"></span><span>Sending your request…</span>` : `${ic("send")}<span>Send request</span>`;
+}
+
+/* ---------- Cloudflare Turnstile: only when SITE.turnstileSiteKey is set (explicit render) ---------- */
+const TS = { loading: false, widgets: new Map() };
+function tsMount() {
+  if (!SITE.turnstileSiteKey || !SITE.enquiryEndpoint) return;
+  const T = window.turnstile;
+  if (T) TS.widgets.forEach((wid, el) => { if (!el.isConnected) { try { T.remove(wid); } catch (e) { } TS.widgets.delete(el); } });
+  const boxes = $$("[data-ts]").filter(el => !el.dataset.tsid); if (!boxes.length) return;
+  if (!T) {
+    if (TS.loading) return;
+    TS.loading = true; window.apexTurnstileReady = tsMount;
+    const s = document.createElement("script");
+    s.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit&onload=apexTurnstileReady";
+    s.async = true; s.defer = true; s.onerror = () => { TS.loading = false; };
+    document.head.appendChild(s); return;
+  }
+  boxes.forEach(el => { try { const wid = T.render(el, { sitekey: SITE.turnstileSiteKey, theme: "auto", size: "flexible" }); if (wid != null) { el.dataset.tsid = wid; TS.widgets.set(el, wid); } } catch (e) { } });
+}
+const tsBox = f => f.querySelector("[data-ts]");
+function tsToken(f) { const el = tsBox(f); if (!el || !el.dataset.tsid || !window.turnstile) return ""; try { return window.turnstile.getResponse(el.dataset.tsid) || ""; } catch (e) { return ""; } }
+function tsReset(f) { const el = tsBox(f); if (el && el.dataset.tsid && window.turnstile) try { window.turnstile.reset(el.dataset.tsid); } catch (e) { } }
 /* header, drawer and bar buttons carry no preset: fall back to the treatment, concern or group page they were pressed on */
 const pagePreset = () => { const p = curPage(); return TMAP[p] ? "t:" + p : p.startsWith("concern-") && CMAP[p.slice(8)] ? "c:" + p.slice(8) : ((TGROUPS.find(g => g.route === p) || {}).preset || ""); };
 function openBook(preset) {
   BK.bm = { preset: preset || pagePreset(), modal: true };
   $("#bookDlg").innerHTML = `<div class="book" id="bm">${bookInner("bm")}</div>`;
+  tsMount();
   $("#bookOv").classList.add("open"); setTimeout(() => { const f = document.getElementById("bm-name"); if (f) f.focus(); }, 60);
 }
 /* inline error: the existing .ferr + aria-invalid pattern; gender marks its radios and fieldset */
@@ -2054,104 +2124,27 @@ function legal(kind) {
   const P = {
     privacy: ["Privacy notice", `<p>This notice explains how ${SITE.name} ("the clinic") handles personal data collected through this website, in line with India's Digital Personal Data Protection Act, 2023 and its Rules.</p>
       <h2>Who is responsible</h2><p>The clinic is the data fiduciary for enquiries sent through this website. Contact: ${SITE.name}, ${SITE.addr1}, ${SITE.addr2}, ${SITE.city}. Phone and WhatsApp: ${SITE.phoneDisp}.</p>
-      <h2>What we collect</h2><ul><li>The patient's name, age and gender, a mobile number and, if you choose to give it, an email address</li><li>The main concern you ask about, your preferred date and time for a consultation and how you heard about the clinic</li><li>Any message you choose to write</li><li>The website page you sent the enquiry from</li></ul><p>We do not ask for medical reports, photos or your date of birth through the website.</p>
-      <h2>Why we use it</h2><p>Only to respond to your enquiry and, if you wish, to book a consultation. We do not use it for advertising and do not sell or share it.</p>
-      <h2>Who receives it</h2><p>Only the clinic's front desk and doctor. The website's technical providers process it on the clinic's behalf to deliver it.</p>
-      <h2>How long we keep it</h2><p>Enquiries are deleted after 90 days unless you become a patient, in which case your records are kept as medical records rules require.</p>
+      <h2>What we collect</h2><ul><li>The patient's full name and a mobile number and, only if you choose to give them, an email address, age and gender</li><li>The main skin or hair concern in your own words, the service you ask about, your preferred date and time for a consultation and, if you tell us, how you heard about the clinic</li><li>Any message you choose to write</li><li>The website page you sent the enquiry from, and the time the form was opened (to help stop spam)</li></ul><p>We do not ask for medical reports, photos or your date of birth through the website.</p>
+      <h2>Why we use it</h2><p>Only to respond to your enquiry and, if you wish, to arrange a consultation. We do not use it for advertising and do not sell or share it.</p>
+      <h2>Where it goes</h2><p>When you send the form, your enquiry is sent over an encrypted connection to the clinic's enquiry system, which is hosted in India. It is not stored on your device. To protect the form from spam and repeated requests, the system may briefly use technical details such as your network address.${SITE.turnstileSiteKey ? " The form also uses Cloudflare Turnstile, a security check that helps tell people from automated programs." : ""}</p>
+      <h2>Who receives it</h2><p>Only the clinic's front desk and doctor. The website's technical providers process it on the clinic's behalf to deliver and store it securely.</p>
+      <h2>How long we keep it</h2><p>Enquiries are deleted after 180 days unless you become a patient, in which case your records are kept as medical records rules require.</p>
       <h2>Your choices</h2><p>You can withdraw consent, or ask to see, correct or delete your enquiry, by calling or messaging ${SITE.phoneDisp}. Withdrawing consent does not affect any care you have already received.</p>
-      <h2>Analytics</h2><p>With your permission, the site counts visits and button taps (such as WhatsApp or Call) to see which pages help patients. No advertising trackers are used.</p>`],
+      <h2>Analytics</h2><p>With your permission, the site keeps a simple count of button taps (such as WhatsApp or Call) and the page they were on, to see which pages help patients. These counts never include your name, number, email or message. No advertising trackers are used.</p>`, "17 December 2026"],
     terms: ["Terms of use", `<p>This website gives general information about ${SITE.name} and its treatments. By using it, you agree to these terms.</p><h2>Information, not advice</h2><p>Nothing on this site is a diagnosis or a recommendation for your situation. Treatment is decided only after a consultation.</p><h2>Appointments</h2><p>Sending an enquiry does not confirm an appointment. The clinic will contact you to agree a time.</p><h2>Content</h2><p>Text and graphics on this site belong to the clinic and may not be copied for commercial use.</p><h2>Changes</h2><p>The clinic may update this site and these terms. The date of the last update is shown on each treatment page.</p>`],
     disclaimer: ["Medical disclaimer", `<p>The information on this website is for general education. It is not a substitute for a consultation with a qualified doctor.</p><ul><li>Results of treatments vary from person to person, and no outcome can be promised.</li><li>Every procedure carries possible side effects, which the doctor explains before you consent.</li><li>Do not start, stop or change any medicine based on this website.</li><li>In an emergency, go to the nearest hospital.</li></ul><p>Content on this site was drafted with AI assistance and is reviewed by ${SITE.doctor}, ${SITE.degrees}, before publication.</p>`]
   }[kind];
-  return { title: `${P[0]} · ${SITE.name}`, desc: P[0], html: `<section class="phead"><div class="wrap">${crumbs([["Home", ""], [P[0]]])}<h1>${P[0]}</h1><p class="muted" style="margin-top:10px">Last updated 23 November 2026</p></div></section><section class="band"><div class="wrap prose">${P[1]}</div></section>` };
+  return { title: `${P[0]} · ${SITE.name}`, desc: P[0], html: `<section class="phead"><div class="wrap">${crumbs([["Home", ""], [P[0]]])}<h1>${P[0]}</h1><p class="muted" style="margin-top:10px">Last updated ${P[2] || "23 November 2026"}</p></div></section><section class="band"><div class="wrap prose">${P[1]}</div></section>` };
 }
 
 
-/* ================= front desk (on-device demo of the CRM hand-off) ================= */
-function seed() {
-  if (store.get("seeded", false)) return;
-  const n = Date.now(), H = 36e5;
-  store.set("leads", [
-    { id: "APX-S1", sample: 1, ts: n - 0.6 * H, name: "Sneha P.", phone: "9000000011", email: "", age: 27, gender: "Female", concern: "Laser Hair Reduction", interest: "t:laser-hair-reduction", pref: "6 PM to 9 PM", heard: "Google search", msg: "Upper lip and chin. How many sessions?", page: "laser-hair-reduction", status: "new" },
-    { id: "APX-S2", sample: 1, ts: n - 3.2 * H, name: "Aditi S.", phone: "9000000012", email: "", age: 31, gender: "Female", concern: "Skin Rejuvenation", interest: "t:hydrafacial", pref: "Saturday", heard: "Google Maps", msg: "", page: "hydrafacial", status: "new" },
-    { id: "APX-S3", sample: 1, ts: n - 27 * H, name: "Rohan M.", phone: "9000000013", email: "", age: 24, gender: "Male", concern: "Acne Scar Treatment", interest: "c:acne-scars-pores", pref: "", heard: "Instagram", msg: "Old acne scars on cheeks", page: "home", status: "contacted" },
-    { id: "APX-S4", sample: 1, ts: n - 53 * H, name: "Meera J.", phone: "9000000014", email: "", age: 38, gender: "Female", concern: "Hair Fall Consultation", interest: "t:gfc-mesotherapy", pref: "3 PM to 6 PM", heard: "Friend or family", msg: "", page: "concern-hair-fall", status: "booked" }
-  ]);
-  const pages = ["laser-hair-reduction", "home", "mnrf", "gfc-mesotherapy", "contact", "hydrafacial", "concern-pigmentation", "q-switched-laser"], pos = ["bar", "head", "aside", "cta", "hero"], r = rng(42), ev = [];
-  for (let i = 0; i < 18; i++) ev.push({ ev: r() < 0.7 ? "whatsapp_click" : r() < 0.6 ? "call_click" : "directions_click", ts: n - r() * 6 * 24 * H, page: pages[Math.floor(r() * pages.length)], pos: pos[Math.floor(r() * pos.length)], sample: 1 });
-  store.set("events", ev.sort((a, b) => b.ts - a.ts));
-  store.set("seeded", true);
-}
-const interestName = v => !v ? "General consultation" : v.startsWith("s:") ? v.slice(2) : v.startsWith("t:") ? (TMAP[v.slice(2)] ? TMAP[v.slice(2)].name : v) : (CMAP[v.slice(2)] ? CMAP[v.slice(2)].name : v);
-/* newer rows carry the dashboard's service name; older rows only have interest */
-const leadTopic = l => l.concern || interestName(l.interest);
-const PAGE_NAMES = { home: "Home", book: "Book a consultation", treatments: "All treatments", concerns: "Concerns", "dr-prernaa": "Dr Prernaa", clinic: "The clinic", fees: "Fees", faq: "Questions", contact: "Contact", ...Object.fromEntries(TGROUPS.map(g => [g.route, g.name])) };
-const pageName = p => PAGE_NAMES[p] || (TMAP[p] ? tName(TMAP[p]) : p.startsWith("concern-") && CMAP[p.slice(8)] ? CMAP[p.slice(8)].nav : String(p || "").replace(/-/g, " "));
-const ago = ts => { const m = Math.round((Date.now() - ts) / 6e4); return m < 1 ? "just now" : m < 60 ? m + " min ago" : m < 1440 ? Math.round(m / 60) + " h ago" : Math.round(m / 1440) + " d ago"; };
-let fdTab = "leads", fdFilter = "all", fdShow = false;
-function frontDesk() {
-  return {
-    title: `Front desk · ${SITE.name}`, desc: "Front desk enquiry inbox (preview).", nav: "front-desk",
-    html: `<section class="phead"><div class="wrap">${crumbs([["Home", ""], ["Front desk"]])}<h1>Front desk</h1>
-      <p class="lead">Every website enquiry arrives here with the patient's details, main concern, preferred date and time, the page it came from and how they heard about the clinic. Enquiries also appear in the clinic dashboard, where the team can call back, book and follow up.</p>
-      <div class="btns"><a class="btn btn-em" href="./admin/">Open the full dashboard ${ic("arrow")}</a></div>
-      ${PREVIEW ? `<p class="small muted" style="margin-top:12px">Preview: this view and the dashboard read the enquiries saved in this browser, so open both on the same device. Rows marked sample are examples; anything you send through the site's forms appears here too.</p>` : ""}</div></section>
-    <section class="band" style="padding-top:24px"><div class="wrap"><div id="fd"></div></div></section>`,
-    mount() { drawFD(); }
-  };
-}
-function drawFD() {
-  const el = $("#fd"); if (!el) return;
-  /* rows come from localStorage: skip anything malformed and never trust a field inside HTML or a URL */
-  const asList = v => Array.isArray(v) ? v.filter(x => x && typeof x === "object") : [];
-  const leads = asList(store.get("leads", [])), evs = asList(store.get("events", [])), wk = Date.now() - 7 * 864e5;
-  const okPhone = p => /^\d{10}$/.test(String(p ?? "")) ? String(p) : "";
-  const wkLeads = leads.filter(l => l.ts > wk), taps = evs.filter(e => e.ts > wk && e.ev === "whatsapp_click").length, calls = evs.filter(e => e.ts > wk && e.ev === "call_click").length;
-  const kp = `<div class="kpis"><div class="kpi"><b>${wkLeads.length}</b><span>Form enquiries, last 7 days</span></div><div class="kpi"><b>${leads.filter(l => l.status === "new").length}</b><span>Waiting for a reply</span></div><div class="kpi"><b>${leads.filter(l => l.status === "booked").length}</b><span>Booked a consultation</span></div><div class="kpi"><b>${taps}</b><span>WhatsApp taps, last 7 days</span></div><div class="kpi"><b>${calls}</b><span>Call taps, last 7 days</span></div></div>`;
-  const tabs = `<div class="tabs" role="tablist">${[["leads", "Enquiries"], ["activity", "Taps and clicks"], ["report", "Monthly report"]].map(t => `<button role="tab" data-tab="${t[0]}" aria-selected="${fdTab === t[0]}">${t[1]}</button>`).join("")}</div>`;
-  let body = "";
-  if (fdTab === "leads") {
-    const list = leads.filter(l => fdFilter === "all" || l.status === fdFilter).sort((a, b) => b.ts - a.ts);
-    const byInt = {}; leads.forEach(l => { const k = leadTopic(l); byInt[k] = (byInt[k] || 0) + 1; });
-    const mx = Math.max(1, ...Object.values(byInt));
-    const ph = p => fdShow ? `${p.slice(0, 5)} ${p.slice(5)}` : `${p.slice(0, 2)}XXX X${p.slice(-4)}`;
-    const em = e => fdShow ? e : String(e).replace(/^(.)[^@]*@/, "$1•••@");
-    const who = l => [l.age ? l.age + " yrs" : "", l.gender || "", l.email ? em(l.email) : ""].filter(Boolean).join(" · ");
-    body = `<div style="display:flex;gap:10px;flex-wrap:wrap;justify-content:space-between;align-items:center;margin-bottom:14px">
-      <div class="seg" role="group" aria-label="Status">${[["all", "All"], ["new", "New"], ["contacted", "Contacted"], ["booked", "Booked"]].map(s => `<button data-fs="${s[0]}" aria-pressed="${fdFilter === s[0]}">${s[1]}</button>`).join("")}</div>
-      <div class="btns"><button class="btn btn-line btn-sm" data-act="mask">${fdShow ? "Hide numbers" : "Show numbers"}</button><button class="btn btn-line btn-sm" data-act="csv">${ic("copy")}Copy as CSV</button><button class="btn btn-line btn-sm" data-act="clear">Remove samples</button></div></div>
-      ${list.length ? `<div class="scroll"><table class="t stack"><thead><tr><th>Patient</th><th>About</th><th>Came from</th><th>Heard via</th><th>Received</th><th>Status</th><th></th></tr></thead><tbody>${list.map(l => `<tr>
-        <td data-l="Patient"><b>${esc(l.name)}</b>${l.sample ? `<span class="tag">sample</span>` : ""}<br><span class="small muted nowrap">${okPhone(l.phone) ? `+91 ${ph(okPhone(l.phone))}` : "No valid number"}</span>${who(l) ? `<br><span class="small muted">${esc(who(l))}</span>` : ""}${l.msg ? `<br><span class="small muted">“${esc(l.msg)}”</span>` : ""}</td>
-        <td data-l="About"><div>${esc(leadTopic(l))}${l.pref ? `<br><span class="small muted">Requested: ${esc(l.pref)}</span>` : ""}</div></td>
-        <td data-l="Came from">${esc(pageName(String(l.page ?? "")))}</td><td data-l="Heard via">${esc(l.heard || "Not given")}</td><td data-l="Received" class="nowrap">${ago(l.ts)}</td>
-        <td data-l="Status"><label class="sr" for="st-${esc(l.id)}">Status</label><select class="st s-${esc(String(l.status ?? "").replace(/\s+/g, "-"))}" id="st-${esc(l.id)}" data-id="${esc(l.id)}">${["new", "contacted", "booked", "not interested"].map(s => `<option value="${s}" ${l.status === s ? "selected" : ""}>${s[0].toUpperCase() + s.slice(1)}</option>`).join("")}</select></td>
-        <td data-l=""><div class="acts">${okPhone(l.phone) ? `<a class="btn btn-wa btn-sm" target="_blank" rel="noopener" href="https://wa.me/91${okPhone(l.phone)}?text=${encodeURIComponent(`Hello ${String(l.name ?? "").split(" ")[0]}, this is ${SITE.name}, replying to your enquiry about ${String(leadTopic(l)).toLowerCase()}. When would suit you for a call?`)}">${ic("chat")}Reply</a><a class="btn btn-line btn-sm" href="tel:+91${okPhone(l.phone)}" aria-label="Call">${ic("phone")}</a>` : ""}</div></td></tr>`).join("")}</tbody></table></div>` : `<div class="empty">No enquiries here yet. Send one from any treatment page and it will appear here straight away.</div>`}
-      <div class="two" style="margin-top:22px"><div class="card"><h3 style="margin-bottom:12px">Enquiries by concern</h3><div class="bars">${Object.entries(byInt).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<div class="bar"><span>${esc(k)}</span><span class="tr"><i style="width:${v / mx * 100}%"></i></span><b>${v}</b></div>`).join("") || `<p class="muted">No data yet</p>`}</div></div>
-      <div class="card"><h3 style="margin-bottom:12px">How patients heard about the clinic</h3><div class="bars">${(() => { const h = {}; leads.forEach(l => { const k = l.heard || "Not given"; h[k] = (h[k] || 0) + 1; }); const m = Math.max(1, ...Object.values(h)); return Object.entries(h).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<div class="bar"><span>${esc(k)}</span><span class="tr"><i style="width:${v / m * 100}%"></i></span><b>${v}</b></div>`).join(""); })()}</div><p class="small muted" style="margin-top:10px">This answers the question every clinic asks: which channel actually brings patients.</p></div></div>`;
-  } else if (fdTab === "activity") {
-    const names = { whatsapp_click: "WhatsApp tap", call_click: "Call tap", directions_click: "Directions tap", generate_lead: "Form enquiry" };
-    const byPage = {}; evs.filter(e => e.ev === "whatsapp_click").forEach(e => { const k = pageName(e.page); byPage[k] = (byPage[k] || 0) + 1; }); const mx = Math.max(1, ...Object.values(byPage));
-    body = `<div class="two"><div class="card"><h3 style="margin-bottom:12px">WhatsApp taps by page</h3><div class="bars">${Object.entries(byPage).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<div class="bar"><span>${esc(k)}</span><span class="tr"><i style="width:${v / mx * 100}%"></i></span><b>${v}</b></div>`).join("") || `<p class="muted">No taps yet</p>`}</div><p class="small muted" style="margin-top:10px">Each WhatsApp button opens with the treatment already named, so the front desk knows the topic from the first message.</p></div>
-      <div class="card"><h3 style="margin-bottom:12px">Recent activity</h3><div class="scroll"><table class="t"><tbody>${evs.slice(0, 14).map(e => `<tr><td><b>${esc(names[e.ev] || e.ev)}</b>${e.sample ? `<span class="tag">sample</span>` : ""}<br><span class="small muted">${esc(pageName(String(e.page ?? "")))}${e.pos ? ", " + esc(e.pos) : ""}</span></td><td class="nowrap small muted" style="text-align:right">${ago(e.ts)}</td></tr>`).join("")}</tbody></table></div></div></div>`;
-  } else {
-    const rows = [["Times the clinic appeared in Google search", 4820, "Search Console"], ["Clicks from Google to the website", 312, "Search Console"], ["Calls from the Google listing", 96, "Business Profile"], ["Direction requests", 141, "Business Profile"], ["WhatsApp taps on the website", 88, "Website"], ["Form enquiries", 23, "Website"]];
-    const q = [["dermatologist bibwewadi", 61], ["laser hair removal bibwewadi", 38], ["skin clinic near me", 33], ["dr prernaa", 27], ["mnrf acne scars pune", 14]];
-    body = `<p class="draft" style="margin-bottom:14px">Sample layout with illustrative numbers</p>
-      <p class="muted" style="max-width:70ch">After launch, Dr Prernaa receives this one-page report on WhatsApp each month. Every figure is measured: from Google Search Console, the Google Business Profile and the website itself. It never projects patients or revenue.</p>
-      <div class="two" style="margin-top:14px"><div class="card"><h3 style="margin-bottom:6px">November at a glance</h3><div class="scroll"><table class="t"><tbody>${rows.map(r => `<tr><td>${r[0]}<br><span class="small muted">${r[2]}</span></td><td style="text-align:right;font-variant-numeric:tabular-nums;font-weight:800;font-size:18px">${r[1].toLocaleString("en-IN")}</td></tr>`).join("")}</tbody></table></div></div>
-      <div class="card"><h3 style="margin-bottom:12px">What people searched before finding the clinic</h3><div class="bars">${q.map(([k, v]) => `<div class="bar"><span>${k}</span><span class="tr"><i style="width:${v / 61 * 100}%"></i></span><b>${v}</b></div>`).join("")}</div>
-        <h3 style="margin:20px 0 8px">What we changed this month</h3><ul class="ticks"><li>Google listing category set to Dermatologist</li><li>Two new treatment pages published</li><li>Weekly educational post on the Google listing</li></ul>
-        <h3 style="margin:16px 0 8px">Next month</h3><ul class="ticks"><li>Aftercare cards for the five busiest treatments</li><li>Clinic photos added to the Google listing</li></ul></div></div>`;
-  }
-  el.innerHTML = kp + tabs + body;
-}
 
 
 
 function notFound() { return { title: `Page not found · ${SITE.name}`, desc: "", html: `<section class="band"><div class="wrap" style="max-width:680px"><span class="rule"></span><h1>That page isn't here</h1><p class="lead" style="margin-top:14px">It may have moved. Try the treatments list, or ask the clinic.</p><div class="btns" style="margin-top:20px"><a class="btn btn-line" href="#treatments">All treatments</a><a class="btn btn-line" href="#">Home</a>${waBtn(waMsg(), "WhatsApp the clinic", "404")}</div></div></section>` }; }
 
 /* ================= router ================= */
-const ROUTES = { "": home, home, treatments: () => treatmentsIdx(), ...Object.fromEntries(TGROUPS.map(g => [g.route, () => treatmentsIdx(g)])), concerns: concernsIdx, "dr-prernaa": doctor, clinic, fees, faq, contact, book: bookPage, privacy: () => legal("privacy"), terms: () => legal("terms"), disclaimer: () => legal("disclaimer"), "front-desk": frontDesk };
+const ROUTES = { "": home, home, treatments: () => treatmentsIdx(), ...Object.fromEntries(TGROUPS.map(g => [g.route, () => treatmentsIdx(g)])), concerns: concernsIdx, "dr-prernaa": doctor, clinic, fees, faq, contact, book: bookPage, privacy: () => legal("privacy"), terms: () => legal("terms"), disclaimer: () => legal("disclaimer") };
 function resolve(h) {
   if (ROUTES[h]) return ROUTES[h]();
   if (TMAP[h]) return treatment(TMAP[h]);
@@ -2172,6 +2165,7 @@ function render() {
   closeAll(); window.scrollTo(0, 0);
   if (v.mount) v.mount();
   mountReveal();
+  tsMount();
 }
 
 /* ================= consultation request events ================= */
@@ -2186,42 +2180,94 @@ document.addEventListener("input", e => {
 });
 /* single-line text from the form: no control characters, collapsed spaces */
 const clean1 = (s, n) => String(s ?? "").replace(/[\u0000-\u001F\u007F-\u009F<>]/g, " ").replace(/\s+/g, " ").trim().slice(0, n);
-document.addEventListener("submit", e => {
+/* multi-line message: keep line breaks, drop other control characters */
+const cleanMsg = (s, n) => String(s ?? "").replace(/\r\n?/g, "\n").replace(/[\u0000-\u0009\u000B-\u001F\u007F]/g, "").trim().slice(0, n);
+/* a reference from the server is shown and put in a WhatsApp text, so accept only a short plain token */
+const OK_REF = /^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/;
+const SEND_TIMEOUT = 15000;
+const MSG_FAIL = `<p style="margin:0"><b>Your request could not be sent just now.</b> This is usually a connection problem. Your details are still in the form, so you can try again in a minute, or call or WhatsApp the clinic.</p>${helpBtns("form-error")}`;
+const MSG_429 = `<p style="margin:0"><b>Too many requests just now.</b> Please call or WhatsApp the clinic and the front desk will help you directly.</p>${helpBtns("form-429")}`;
+const MSG_TS = `<p style="margin:0"><b>One moment, please.</b> The security check above has not finished yet. Wait a few seconds and send again, or call or WhatsApp the clinic.</p>${helpBtns("form-check")}`;
+document.addEventListener("submit", async e => {
   const f = e.target.closest("form.bkf"); if (!f) return;
   e.preventDefault();
-  const id = f.dataset.bk, S = BK[id]; if (!S) return;
+  const id = f.dataset.bk, S = BK[id]; if (!S || S.sending) return;
+  /* no endpoint configured: the form already shows the call / WhatsApp notice and a disabled button */
+  if (!SITE.enquiryEndpoint) return;
   const d = Object.fromEntries(new FormData(f).entries()), errs = {};
-  const name = clean1(d.name, 60), phone = normPhone(d.phone), email = clean1(d.email, 100);
-  const ageS = String(d.age || "").trim(), age = /^\d{1,3}$/.test(ageS) ? +ageS : NaN;
-  const gender = GENDERS.includes(d.gender) ? d.gender : "", concern = SERVICES.includes(d.concern) ? d.concern : "";
+  const name = clean1(d.name, 80), phone = normPhone(d.phone), email = clean1(d.email, 100);
+  const ageS = String(d.age || "").trim(), age = ageS === "" ? null : /^\d{1,3}$/.test(ageS) ? +ageS : NaN;
+  const gender = GENDERS.some(g => g[0] === d.gender) ? d.gender : "";
+  const concern = clean1(d.concern, 200), service = SERVICES.includes(d.service) ? d.service : "";
   const prefDate = String(d.prefDate || ""), prefTime = PREFERRED_TIMES.includes(d.prefTime) ? d.prefTime : "";
-  if (name.length < 2) errs.name = "Please enter the patient's name.";
+  const msg = cleanMsg(d.msg, 500), heard = HEARD.includes(d.heard) ? d.heard : "";
+  if (name.length < 2) errs.name = "Please enter the patient's full name.";
   if (!/^[6-9]\d{9}$/.test(phone)) errs.phone = "Please enter a 10-digit Indian mobile number.";
   if (email && !EMAIL_RE.test(email)) errs.email = "Please enter a valid email address, or leave it blank.";
-  if (!(age >= 1 && age <= 110)) errs.age = "Please enter an age between 1 and 110.";
-  if (!gender) errs.gender = "Please choose a gender.";
-  if (!concern) errs.concern = "Please choose the concern closest to yours.";
+  if (age !== null && !(age >= 1 && age <= 110)) errs.age = "Please enter an age between 1 and 110, or leave it blank.";
+  if (!concern) errs.concern = "Please describe the main concern in a few words.";
+  if (!service) errs.service = "Please choose the service closest to what you need.";
   const de = dateErr(prefDate); if (de) errs.date = de;
   const te = prefTime ? (de ? "" : timeErr(prefDate, prefTime)) : "Please choose a preferred time."; if (te) errs.time = te;
-  if (!f.querySelector("[name=consent]").checked) errs.consent = "Please tick the box so the clinic can contact you.";
+  if (!f.querySelector("[name=consent]").checked) errs.consent = "Please tick the box to confirm you have read the privacy notice.";
+  bkTop(id, "");
   BK_FIELDS.forEach(k => bkErr(id, k, errs[k]));
-  const first = BK_FIELDS.find(k => errs[k]);
-  if (first) { const el = first === "gender" ? f.querySelector("input[name=gender]") : document.getElementById(`${id}-${first}`); if (el) el.focus(); return; }
-  const pref = prefTxt(prefDate, prefTime);
-  /* legacy "interest" keeps the page's treatment or concern only when the patient kept the concern it suggested */
-  const interest = /^[ct]:/.test(S.preset) && SERVICE_FOR[S.preset] === concern ? S.preset : "";
-  const lead = {
-    id: "APX-" + Date.now().toString(36).toUpperCase().slice(-5) + Math.random().toString(36).slice(2, 6).toUpperCase(), ts: Date.now(), name, phone, email, age, gender, concern, prefDate, prefTime,
-    interest, pref, heard: HEARD.includes(d.heard) ? d.heard : "", msg: String(d.msg || "").replace(/\r\n?/g, "\n").replace(/[\u0000-\u0009\u000B-\u001F\u007F]/g, "").trim().slice(0, 500),
-    page: curPage(), status: "new", consentAt: new Date().toISOString(), consentText: "v2"
-  };
-  store.set("leads", [lead, ...store.get("leads", [])]);
-  track("generate_lead", { t: lead.interest, concern });
-  S.done = `<div class="success" role="status" tabindex="-1"><span class="tick">${ic("check")}</span><h3>Request sent, ${esc(name.split(" ")[0])}</h3>
-    <p style="margin:0">The clinic has your request for <b>${esc(pref)}</b> about <b>${esc(concern)}</b>. The front desk will call or WhatsApp you on <span class="nowrap">+91 ${phone.slice(0, 5)} ${phone.slice(5)}</span> to confirm the time.</p>
-    <p class="small muted" style="margin:0">Reference ${esc(lead.id)}. This is a request, not a confirmed appointment.</p>
-    <div class="btns">${waBtn(`Hi, I just requested a consultation (${lead.id}) for ${pref}, about ${concern}.`, "Also send on WhatsApp", "success")}${PREVIEW ? `<a class="btn btn-line" href="#front-desk">See it in the front desk view</a>` : ""}</div></div>`;
-  redraw(id); const s = document.querySelector(`#${id} .success`); if (s) { s.focus({ preventScroll: true }); const r = s.getBoundingClientRect(); if (r.top < 80 || r.bottom > innerHeight) s.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "center" }); }
+  const focusFirst = E => { const k = BK_FIELDS.find(x => E[x]); if (!k) return false; const el = k === "gender" ? f.querySelector("input[name=gender]") : document.getElementById(`${id}-${k}`); if (el) el.focus(); return true; };
+  if (focusFirst(errs)) return;
+
+  /* request body: exactly the endpoint contract; optional fields are left out when empty */
+  const body = { full_name: name, phone, concern, service, preferred_date: prefDate, preferred_time: prefTime, consent: true, website: String(d.website ?? ""), rendered_at: S.renderedAt || Date.now() };
+  if (email) body.email = email;
+  if (age !== null) body.age = age;
+  if (gender) body.gender = gender;
+  if (msg) body.message = msg;
+  if (heard) body.heard_via = heard;
+  const page = curPage().slice(0, 80); if (page) body.page = page;
+  if (SITE.turnstileSiteKey) {
+    const tok = tsToken(f);
+    if (!tok) { tsMount(); bkTop(id, MSG_TS); return; }
+    body.turnstile_token = tok;
+  }
+
+  S.sending = true; bkBusy(f, true);
+  let res = null, data = null;
+  const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), SEND_TIMEOUT);
+  try {
+    res = await fetch(SITE.enquiryEndpoint, { method: "POST", mode: "cors", credentials: "omit", cache: "no-store", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: ctl.signal });
+    try { data = await res.json(); } catch (err) { data = null; }
+  } catch (err) { res = null; }
+  clearTimeout(timer);
+  S.sending = false;
+  /* the patient may have closed the dialog or changed page while it was sending */
+  const here = f.isConnected && BK[id] === S;
+
+  if (res && res.ok) {
+    const ref = data && typeof data.enquiry_ref === "string" && OK_REF.test(data.enquiry_ref) ? data.enquiry_ref : "";
+    track("generate_lead", { pos: id });
+    const pref = prefTxt(prefDate, prefTime);
+    S.done = `<div class="success" role="status" tabindex="-1"><span class="tick">${ic("check")}</span><h3>Request sent, ${esc(name.split(" ")[0])}</h3>
+    <p style="margin:0">The clinic has received your request for <b>${esc(pref)}</b> about <b>${esc(service)}</b>. This is a request, not an appointment yet: the front desk will call or WhatsApp you on <span class="nowrap">+91 ${phone.slice(0, 5)} ${phone.slice(5)}</span> during clinic hours to agree a time.</p>
+    ${ref ? `<p class="small muted" style="margin:0">Your reference: <b>${esc(ref)}</b>. Please mention it if you call the clinic.</p>` : ""}
+    <div class="btns">${waBtn(`Hi, I sent a consultation request${ref ? ` (${ref})` : ""} for ${pref}, about ${service}.`, "Also send on WhatsApp", "success")}</div></div>`;
+    if (!here) { toast("Request sent. The clinic will call or WhatsApp you."); return; }
+    redraw(id); const s = document.querySelector(`#${id} .success`); if (s) { s.focus({ preventScroll: true }); const r = s.getBoundingClientRect(); if (r.top < 80 || r.bottom > innerHeight) s.scrollIntoView({ behavior: RM ? "auto" : "smooth", block: "center" }); }
+    return;
+  }
+
+  /* anything else: keep what the patient typed, give a fresh security check, explain */
+  if (!here) { toast("Your request could not be sent. Please call or WhatsApp the clinic."); return; }
+  bkBusy(f, false); tsReset(f);
+  if (res && res.status === 400) {
+    const fe = data && data.fields && typeof data.fields === "object" ? data.fields : {}, mapped = {};
+    let other = false;
+    Object.keys(fe).forEach(k => { const lk = SRV_FIELD[k]; if (!lk) { other = true; return; } if (!mapped[lk]) mapped[lk] = clean1(typeof fe[k] === "string" ? fe[k] : "", 160) || "Please check this."; });
+    BK_FIELDS.forEach(k => bkErr(id, k, mapped[k]));
+    const top = data && typeof data.error === "string" ? clean1(data.error, 200) : "";
+    if (!Object.keys(mapped).length || other) bkTop(id, `<p style="margin:0"><b>Please check your details.</b> ${esc(top || "Something in the form could not be accepted.")} If it keeps happening, call or WhatsApp the clinic.</p>${helpBtns("form-400")}`);
+    else focusFirst(mapped);
+    return;
+  }
+  bkTop(id, res && res.status === 429 ? MSG_429 : MSG_FAIL);
 });
 
 /* ================= global search ================= */
@@ -2253,7 +2299,7 @@ function closeAll() { $$(".ov.open").forEach(o => o.classList.remove("open")); $
 function previewInfo() {
   const need = ["Maharashtra Medical Council registration number (shown on every page)", "Name of the CRM the clinic uses, and a 10-minute look at how leads are entered", "Logo files in high resolution", "A 1-hour slot to photograph the clinic, devices and team (no patients)", "Device makes and models", "Confirm the ₹500 consultation fee, timings and payment methods", "Languages the doctor and team speak", "Decision on the IV glutathione page (held back for now)", "Training, fellowships and memberships for the doctor page", "Approval of each page before it goes live"];
   const done = store.get("checks", {});
-  openDialog("About this preview", `<p>This is a working preview of the website for <b>${SITE.name}</b>, built for ${SITE.doctor}. Everything works: open any treatment card, try the three-question finder, plan a course around a date, request a consultation time, then open the <a href="#front-desk">front desk view</a> to see it arrive.</p>
+  openDialog("About this preview", `<p>This is a working preview of the website for <b>${SITE.name}</b>, built for ${SITE.doctor}. Everything works: open any treatment card, try the three-question finder, plan a course around a date, and see how a consultation request is sent. Requests go to the clinic's secure enquiry system once it is switched on.</p>
     <div class="box"><h3>Built to the NMC advertising guidelines of 6 October 2026</h3><ul class="ticks"><li>Doctor's name, qualifications and registration on every page</li><li>No result photos of patients, no testimonials and no review widgets</li><li>No discounts, offers or claims such as "painless" or "permanent"</li><li>Treatment pages follow the structure of the clinic's leaflets, with claims worded the way its consent forms put them</li><li>AI-assisted content labelled, and every page approved by the doctor first</li><li>Request form with a clear notice and unticked consent, ready for the DPDP Rules</li></ul></div>
     <div class="box"><h3>What we need from you to go live</h3><ul class="checks">${need.map((n, i) => `<li><label><input type="checkbox" data-chk="${i}" ${done[i] ? "checked" : ""}><span>${esc(n)}</span></label></li>`).join("")}</ul></div>
     <p class="small muted">Questions about this preview? ${TEAM.name}, <a href="https://wa.me/${TEAM.wa}?text=${encodeURIComponent("Hi, about the APEX website preview:")}" target="_blank" rel="noopener">WhatsApp ${TEAM.phoneDisp}</a>.</p>`);
@@ -2284,14 +2330,7 @@ document.addEventListener("click", e => {
   if (a.dataset.go) { const t = document.getElementById(a.dataset.go); if (t) t.scrollIntoView({ behavior: RM ? "auto" : "smooth" }); return; }
   if (a.dataset.copy) { copyText(a.dataset.copy); return; }
   if (a.dataset.skip) { const m = $("#main"); m.setAttribute("tabindex", "-1"); m.focus(); return; }
-  if (a.dataset.consent) { store.set("analytics", a.dataset.consent); $("#consentBar").classList.remove("open"); toast(a.dataset.consent === "yes" ? "Thanks. Analytics allowed." : "No analytics will be used."); return; }
-  if (a.dataset.tab) { fdTab = a.dataset.tab; drawFD(); return; }
-  if (a.dataset.fs && a.closest("#fd")) { fdFilter = a.dataset.fs; drawFD(); return; }
-  if (a.dataset.act === "mask") { fdShow = !fdShow; drawFD(); return; }
-  if (a.dataset.act === "clear") { store.set("leads", store.get("leads", []).filter(l => !l.sample)); store.set("events", store.get("events", []).filter(l => !l.sample)); drawFD(); toast("Sample rows removed"); return; }
-  if (a.dataset.act === "csv") { const L = store.get("leads", []); const rows = [["Reference", "Received", "Name", "Mobile", "Email", "Age", "Gender", "Concern", "Preferred date", "Preferred time", "Requested", "Heard via", "Page", "Status", "Message"], ...L.map(l => [l.id, new Date(l.ts).toLocaleString("en-IN"), l.name, "+91" + l.phone, l.email, l.age, l.gender, leadTopic(l), l.prefDate, l.prefTime, l.pref, l.heard, pageName(l.page), l.status, l.msg])]; /* cells starting with = + - @ tab or CR would run as spreadsheet formulas: prefix ' */
-    const cell = c => { const s = String(c ?? ""); return `"${(/^[=+\-@\t\r]/.test(s) ? "'" + s : s).replace(/"/g, '""')}"`; };
-    copyText(rows.map(r => r.map(cell).join(",")).join("\n")); return; }
+  if (a.dataset.consent) { store.set("analytics", a.dataset.consent); if (a.dataset.consent !== "yes") store.set("events", []); $("#consentBar").classList.remove("open"); toast(a.dataset.consent === "yes" ? "Thanks. Analytics allowed." : "No analytics will be used."); return; }
   if (a.closest("#sres") && a.tagName === "A" && a.getAttribute("href").startsWith("#")) closeAll();
   if (a.closest("#drawer") && a.tagName === "A") $("#drawer").classList.remove("open");
 });
@@ -2304,7 +2343,6 @@ document.addEventListener("change", e => {
     if (e.target.name === "prefDate") { bkErr(id, "date", de); syncQuick(bf, dv); }
     if (dv && tv && !de) bkErr(id, "time", timeErr(dv, tv));
   }
-  if (e.target.matches("select.st")) { const L = store.get("leads", []); const l = L.find(x => x.id === e.target.dataset.id); if (l) { l.status = e.target.value; store.set("leads", L); drawFD(); toast("Status updated"); } }
   if (e.target.dataset.chk) { const c = store.get("checks", {}); c[e.target.dataset.chk] = e.target.checked; store.set("checks", c); }
 });
 document.addEventListener("keydown", e => {
@@ -2326,8 +2364,7 @@ document.addEventListener("pointermove", e => { const c = e.target.closest && e.
 /* the desktop mega menu was replaced by the Skin / Hair / Cosmetic links; #mega stays empty so nothing hidden is focusable */
 $("#drawerLinks").innerHTML = `<a href="#">Home</a><a href="#dr-prernaa">About the dermatologist</a>${TGROUPS.map(g => `<a href="#${g.route}">${esc(g.name)}</a>`).join("")}<a href="#book">Book a consultation</a><a href="#contact">Contact and timings</a>
   <details><summary>Concerns <span>+</span></summary>${CONCERNS.map(c => `<a href="#concern-${c.slug}">${esc(c.name)}</a>`).join("")}</details><details><summary>All treatments <span>+</span></summary><a href="#treatments"><b>Compare all treatments</b></a>${TREATMENTS.map(t => `<a href="#${t.slug}">${esc(t.name)}</a>`).join("")}</details><a class="d2" href="#clinic">The clinic</a><a class="d2" href="#fees">Fees</a><a class="d2" href="#faq">Questions</a>
-  <div class="btns" style="margin-top:18px;flex-direction:column;align-items:stretch">${bookBtn("")}${waBtn(waMsg(), "WhatsApp the clinic", "drawer")}${callBtn("btn btn-line", "drawer")}</div>
-  <a class="dlogin" href="./admin/">Clinic login</a>`;
+  <div class="btns" style="margin-top:18px;flex-direction:column;align-items:stretch">${bookBtn("")}${waBtn(waMsg(), "WhatsApp the clinic", "drawer")}${callBtn("btn btn-line", "drawer")}</div>`;
 $("#ftrTop").innerHTML = `<h2>Ready for a consultation?</h2><div class="btns">${bookBtn("", "btn btn-gold")}${waBtn(waMsg(), "WhatsApp", "footer", "btn btn-lineL")}</div>`;
 $("#ftrCols").innerHTML = `<div><h4>Concerns</h4><ul>${CONCERNS.map(c => `<li><a href="#concern-${c.slug}">${esc(c.nav)}</a></li>`).join("")}</ul></div>
   <div><h4>Treatments</h4><ul>${TGROUPS.map(g => `<li><a href="#${g.route}">${esc(g.name)}</a></li>`).join("")}${TREATMENTS.filter(t => t.featured).map(t => `<li><a href="#${t.slug}">${esc(tName(t))}</a></li>`).join("")}<li><a href="#treatments">All ${TREATMENTS.length} treatments</a></li></ul></div>
@@ -2335,14 +2372,16 @@ $("#ftrCols").innerHTML = `<div><h4>Concerns</h4><ul>${CONCERNS.map(c => `<li><a
 $("#ftrInfo").innerHTML = `${addrHTML().replace("<b>", "<b style='color:var(--onEm)'>")}<p style="margin-top:12px">Mon to Fri 12 PM to 9 PM<br>Sat 11 AM to 9 PM, Sun closed</p><p><a href="tel:${SITE.phone}" data-call="footer" class="nowrap">${SITE.phoneDisp}</a></p>`;
 $("#reg").innerHTML = `<div><b>${SITE.doctor}</b>, ${SITE.degrees}, ${SITE.role}. Registered with the ${SITE.council}. ${regLine()}</div>
   <div>Information on this website is general education and not a substitute for a consultation. <a href="#disclaimer">Medical disclaimer</a> · <a href="#privacy">Privacy</a> · <a href="#terms">Terms</a></div>
-  <div>© 2026 ${SITE.name}, Bibwewadi, Pune. <a href="#front-desk">Front desk</a> · <a class="dlogin" href="./admin/">Clinic login</a></div>`;
+  <div>© 2026 ${SITE.name}, Bibwewadi, Pune.</div>`;
 $("#abar").innerHTML = `${waBtn(waMsg(), "WhatsApp", "bar", "wa")}<a href="tel:${SITE.phone}" data-call="bar">${ic("phone")}Call</a><button class="bk" data-book="">${ic("cal")}Book</button>`;
 $("#hdrCta").innerHTML = `<a class="iconbtn hdrWa" href="${wa(waMsg())}" target="_blank" rel="noopener" data-wa="header" aria-label="WhatsApp the clinic">${ic("chat")}</a>${bookBtn("", "btn btn-em btn-sm hdrBook", "Book a consultation")}`;
 if (!PREVIEW) $("#ribbon").remove();
 
 setInterval(() => { const s = openStatus(); $$("[data-status]").forEach(el => { el.classList.toggle("closed", !s.open); el.querySelector("span").textContent = s.text; }); }, 60000);
 
-seed();
+/* one-time clean-up from the old on-device preview: enquiries and sample rows saved in this browser are deleted */
+try { ["leads", "seeded"].forEach(k => localStorage.removeItem("apex." + k)); } catch (e) { }
+{ const ev = store.get("events", []); store.set("events", Array.isArray(ev) && store.get("analytics", "") === "yes" ? ev.filter(x => x && !x.sample).map(x => ({ ev: x.ev, ts: x.ts, page: x.page, pos: x.pos || "", t: x.t || "" })) : []); }
 window.addEventListener("hashchange", () => { if (decodeURIComponent(location.hash.slice(1)) !== lastHash) render(); });
 render();
 if (!store.get("analytics", "")) setTimeout(() => $("#consentBar").classList.add("open"), 2200);
