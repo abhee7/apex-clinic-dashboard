@@ -114,6 +114,82 @@ create trigger stock_movements_append_only before update or delete on public.sto
 create trigger stock_movements_audit after insert on public.stock_movements
   for each row execute function public.audit_row();
 
+-- ---------------------------------------------------------------------------
+-- Invoice <-> stock, in the same transaction as the invoice change:
+--   * issuing an invoice (draft -> issued/paid) deducts every product line
+--     first-expiry-first-out from unexpired batches (reason 'sale',
+--     invoice_item_id set, moved_by = caller); a shortage raises hint
+--     'insufficient_stock' and the whole issue rolls back (number included);
+--     lines that already have sale movements are skipped (idempotent);
+--   * voiding an issued invoice returns the net sold quantity to the same
+--     batches (reason 'return'). Refunds alone do not move stock.
+-- ---------------------------------------------------------------------------
+create or replace function public.invoices_stock_sync()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  li record;
+  b record;
+  v_need numeric;
+  v_take numeric;
+  v_on numeric;
+begin
+  if old.status = 'draft' and new.status not in ('draft', 'void') then
+    for li in
+      select ii.id, ii.inventory_item_id, ii.qty, it.name
+      from public.invoice_items ii
+      join public.inventory_items it on it.id = ii.inventory_item_id
+      where ii.invoice_id = new.id
+        and ii.kind = 'product'
+        and not exists (
+          select 1 from public.stock_movements m where m.invoice_item_id = ii.id and m.reason = 'sale'
+        )
+      order by ii.created_at, ii.id
+    loop
+      v_need := li.qty;
+      for b in
+        select sb.id
+        from public.stock_batches sb
+        where sb.item_id = li.inventory_item_id
+          and (sb.expiry_date is null or sb.expiry_date >= public.clinic_today())
+        order by sb.expiry_date nulls last, sb.batch_no
+        for update
+      loop
+        exit when v_need <= 0;
+        select coalesce(sum(m.qty), 0) into v_on from public.stock_movements m where m.batch_id = b.id;
+        continue when v_on <= 0;
+        v_take := least(v_need, v_on);
+        insert into public.stock_movements (item_id, batch_id, qty, reason, invoice_item_id, note)
+        values (li.inventory_item_id, b.id, -v_take, 'sale', li.id, 'Invoice ' || coalesce(new.invoice_no, ''));
+        v_need := v_need - v_take;
+      end loop;
+      if v_need > 0 then
+        raise exception 'Insufficient stock for % (short by % %)', li.name, v_need,
+          (select i.unit from public.inventory_items i where i.id = li.inventory_item_id)
+          using errcode = '23514', hint = 'insufficient_stock';
+      end if;
+    end loop;
+
+  elsif new.status = 'void' and old.status <> 'void' then
+    insert into public.stock_movements (item_id, batch_id, qty, reason, invoice_item_id, note)
+    select m.item_id, m.batch_id, -sum(m.qty), 'return', m.invoice_item_id,
+           'Void of invoice ' || coalesce(new.invoice_no, '')
+    from public.stock_movements m
+    join public.invoice_items ii on ii.id = m.invoice_item_id
+    where ii.invoice_id = new.id and m.reason in ('sale', 'return')
+    group by m.item_id, m.batch_id, m.invoice_item_id
+    having sum(m.qty) < 0;
+  end if;
+  return null;
+end;
+$$;
+
+create trigger invoices_stock_sync after update of status on public.invoices
+  for each row execute function public.invoices_stock_sync();
+
 -- On-hand quantity per batch (RLS of the caller applies).
 create view public.stock_on_hand with (security_invoker = true) as
   select

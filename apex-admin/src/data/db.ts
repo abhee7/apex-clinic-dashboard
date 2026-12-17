@@ -137,6 +137,8 @@ export type DbErrorHint =
   | "package_exhausted"
   | "package_patient_mismatch"
   | "stock_negative"
+  /** issue_invoice: a product line cannot be covered by unexpired stock (item name in message; issue rolled back) */
+  | "insufficient_stock"
   | "batch_required"
   | "template_not_found"
   | "no_phone"

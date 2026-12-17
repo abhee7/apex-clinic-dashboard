@@ -130,3 +130,58 @@ test('stock cannot go negative; FEFO allocation across batches', async () => {
   await expectError(() => db.q(`insert into public.invoice_items (invoice_id, kind, inventory_item_id) values ($1, 'product', $2)`, [inv, item]), { hint: 'price_required' });
   void addDays;
 });
+
+test('issuing an invoice deducts product stock FEFO; shortage rolls back; void returns stock', async () => {
+  await db.asUser(u.admin);
+  const item = (await db.one(`insert into public.inventory_items (sku, name, category, unit, sale_price, gst_rate)
+                              values ('SPF-50', 'Sunscreen SPF 50 gel', 'retail_product', 'tube', 650, 18) returning id`)).id;
+  const later = (await db.one(`select public.receive_stock($1, 'S-LATE', 5, 300, current_date + 400) as id`, [item])).id;
+  const sooner = (await db.one(`select public.receive_stock($1, 'S-SOON', 2, 300, current_date + 60) as id`, [item])).id;
+  await db.q(`select public.receive_stock($1, 'S-EXPIRED', 10, 300, current_date - 1)`, [item]);
+  const onHand = async (batch) => Number((await db.one(`select qty_on_hand from public.stock_on_hand where batch_id = $1`, [batch])).qty_on_hand);
+
+  // shortage: 8 requested, only 7 unexpired -> issue fails and nothing changes
+  await db.asUser(u.recep);
+  const short = (await db.one(`insert into public.invoices (patient_id) values ($1) returning id`, [patientId])).id;
+  await db.q(`insert into public.invoice_items (invoice_id, kind, inventory_item_id, qty) values ($1, 'product', $2, 8)`, [short, item]);
+  const err = await expectError(() => db.q(`select public.issue_invoice($1)`, [short]), { hint: 'insufficient_stock' });
+  assert.match(err.message, /Sunscreen SPF 50 gel/);
+  const s = await db.one(`select status, invoice_no from public.invoices where id = $1`, [short]);
+  assert.deepEqual(s, { status: 'draft', invoice_no: null });
+  assert.equal(await onHand(sooner), 2);
+  assert.equal(await onHand(later), 5);
+
+  // issue 3: 2 from the sooner batch, 1 from the later one, linked to the line, by the caller
+  const inv = (await db.one(`insert into public.invoices (patient_id) values ($1) returning id`, [patientId])).id;
+  const line = (await db.one(`insert into public.invoice_items (invoice_id, kind, inventory_item_id, qty) values ($1, 'product', $2, 3) returning id, unit_price`, [inv, item]));
+  assert.equal(Number(line.unit_price), 650, 'price from item');
+  const issued = await db.one(`select * from public.issue_invoice($1)`, [inv]);
+  assert.equal(issued.status, 'issued');
+  const moves = await db.q(`select batch_id, qty, reason, moved_by from public.stock_movements where invoice_item_id = $1 order by qty`, [line.id]);
+  assert.deepEqual(moves.map((m) => [m.batch_id, Number(m.qty), m.reason, m.moved_by]), [[sooner, -2, 'sale', u.recep], [later, -1, 'sale', u.recep]]);
+  assert.equal(await onHand(sooner), 0);
+  assert.equal(await onHand(later), 4);
+
+  // idempotent: a status re-derivation (payment) does not deduct again
+  await db.q(`select public.record_payment($1, 100, 'cash')`, [inv]);
+  assert.equal(await onHand(later), 4);
+
+  // void (after refunding) returns the stock to the same batches
+  await db.asUser(u.admin);
+  const pay = (await db.one(`select id from public.payments where invoice_id = $1`, [inv])).id;
+  await db.q(`select public.refund_payment($1, 100, 'Product returned')`, [pay]);
+  assert.equal(await onHand(later), 4, 'refund alone does not move stock');
+  await db.q(`select public.void_invoice($1, 'Product returned unopened')`, [inv]);
+  assert.equal(await onHand(sooner), 2);
+  assert.equal(await onHand(later), 5);
+  const ret = await db.q(`select reason, sum(qty)::numeric q from public.stock_movements where invoice_item_id = $1 group by reason order by reason::text`, [line.id]);
+  assert.deepEqual(ret.map((r) => [r.reason, Number(r.q)]), [['return', 3], ['sale', -3]]);
+
+  // voiding a draft moves nothing
+  await db.asUser(u.recep);
+  const draft = (await db.one(`insert into public.invoices (patient_id) values ($1) returning id`, [patientId])).id;
+  await db.q(`insert into public.invoice_items (invoice_id, kind, inventory_item_id, qty) values ($1, 'product', $2, 1)`, [draft, item]);
+  await db.asUser(u.admin);
+  await db.q(`select public.void_invoice($1, 'Not needed')`, [draft]);
+  assert.equal(await onHand(later), 5);
+});

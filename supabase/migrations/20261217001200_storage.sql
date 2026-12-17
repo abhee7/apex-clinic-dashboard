@@ -7,6 +7,8 @@
 --     owner/admin, dermatologist: read + upload all categories; delete: owner/admin
 --     receptionist: read + upload consent and id_proof only
 --     staff, anon: nothing
+--     any uploader: may delete their OWN object within 24 h while no
+--     patient_documents row references it (orphan from a failed metadata insert)
 --   Objects cannot be overwritten (no UPDATE policy); downloads use signed
 --   URLs created by the app with a 60-second expiry.
 -- =============================================================================
@@ -63,6 +65,19 @@ begin
 end;
 $$;
 
+-- True when no patient_documents row references the object path (checked
+-- regardless of the caller's RLS visibility).
+create or replace function public.is_orphan_patient_document(p_name text)
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select not exists (select 1 from public.patient_documents d where d.storage_path = p_name);
+$$;
+
+drop policy if exists apex_patient_documents_delete_own_orphan on storage.objects;
 drop policy if exists apex_patient_documents_select on storage.objects;
 drop policy if exists apex_patient_documents_insert on storage.objects;
 drop policy if exists apex_patient_documents_delete on storage.objects;
@@ -75,3 +90,14 @@ create policy apex_patient_documents_insert on storage.objects for insert to aut
 
 create policy apex_patient_documents_delete on storage.objects for delete to authenticated
   using (bucket_id = 'patient-documents' and public.is_admin() and public.can_access_patient_document(name));
+
+-- Clean-up of a failed upload: the uploader may delete their own object within
+-- 24 hours if no patient_documents row references it (the metadata insert failed).
+create policy apex_patient_documents_delete_own_orphan on storage.objects for delete to authenticated
+  using (
+    bucket_id = 'patient-documents'
+    and public.is_staff()
+    and (owner = auth.uid() or owner_id = auth.uid()::text)
+    and created_at > now() - interval '24 hours'
+    and public.is_orphan_patient_document(name)
+  );

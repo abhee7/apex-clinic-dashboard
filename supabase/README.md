@@ -87,6 +87,7 @@ Migration 12 creates the **private** bucket `patient-documents` (max 10 MB per f
 - Path convention: `patients/<patient_id>/<category>/<uuid>-<filename>`.
 - Owner/admin and dermatologists can read and upload every category. Receptionists can read and upload only `consent` and `id_proof`. The `staff` role has no access. Only owner/admin can delete.
 - Files cannot be overwritten. The app downloads through signed URLs valid for 60 seconds.
+- Failed-upload clean-up: the person who uploaded a file can delete it themselves, but only within 24 hours and only while no `patient_documents` row references its path. This covers an orphan left when saving the metadata failed. Once the document is recorded, only owner/admin can delete it.
 
 ## 5. Authentication settings (dashboard)
 
@@ -305,7 +306,8 @@ Other error codes:
 | `finalise_prescription(p_prescription_id) → prescriptions` | Assigns the `RX-` number |
 | `void_prescription(p_prescription_id, p_reason, p_create_replacement?) → uuid` | |
 | `log_access(p_table, p_row_id, p_purpose?)` | SECURITY DEFINER |
-| `issue_invoice(p_invoice_id) → invoices` | |
+| `issue_invoice(p_invoice_id) → invoices` | In the same transaction, deducts every `product` line's quantity from stock, earliest-expiring unexpired batch first. It writes `sale` movements linked to the line. If stock is short, the whole issue rolls back with hint `insufficient_stock`. It never deducts a line twice. |
+| `void_invoice(p_invoice_id, p_reason) → invoices` | Voiding an issued invoice returns the sold stock to the same batches (`return` movements). A refund alone moves no stock. |
 | `void_invoice(p_invoice_id, p_reason) → invoices` | Owner/admin |
 | `record_payment(p_invoice_id, p_amount, p_method, p_reference?, p_received_at?) → payments` | |
 | `refund_payment(p_payment_id, p_amount, p_reason, p_method?) → refunds` | Owner/admin |

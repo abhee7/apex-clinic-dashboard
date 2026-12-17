@@ -23,6 +23,7 @@ grant execute on function
   public.is_valid_weekly_hours(jsonb),
   public.is_clinical_document_category(public.document_category),
   public.can_access_patient_document(text),
+  public.is_orphan_patient_document(text),
   public.format_human_no(text, bigint),
   public.appointment_transition_allowed(public.appointment_status, public.appointment_status),
   public.assert_bookable(uuid, timestamptz, timestamptz),

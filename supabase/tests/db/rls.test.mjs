@@ -242,6 +242,31 @@ test('storage.objects policies follow document categories', async () => {
   assert.equal(Number(bucket.file_size_limit), 10485760);
 });
 
+test('storage: uploader may delete own orphan object (<24h, unreferenced) only', async () => {
+  const obj = '55555555-5555-4555-8555-555555555555';
+  const orphan = `patients/${patientId}/consent/${obj}-orphan.pdf`;
+  const referenced = `patients/${patientId}/consent/${obj}-kept.pdf`;
+  const old = `patients/${patientId}/consent/${obj}-old.pdf`;
+  await db.asUser(u.recep);
+  for (const name of [orphan, referenced, old]) {
+    await db.q(`insert into storage.objects (bucket_id, name, owner, owner_id) values ('patient-documents', $1, $2::uuid, $3)`, [name, u.recep, u.recep]);
+  }
+  await db.q(`insert into public.patient_documents (patient_id, category, storage_path, file_name, mime, size_bytes)
+              values ($1, 'consent', $2, 'kept.pdf', 'application/pdf', 100)`, [patientId, referenced]);
+  await db.asSystem();
+  await db.q(`update storage.objects set created_at = now() - interval '25 hours' where name = $1`, [old]);
+
+  // another user (even a dermatologist who can read it) cannot delete someone else's orphan
+  await db.asUser(u.derm);
+  assert.equal((await db.q(`delete from storage.objects where name = $1 returning id`, [orphan])).length, 0);
+  await db.asUser(u.recep);
+  assert.equal((await db.q(`delete from storage.objects where name = $1 returning id`, [referenced])).length, 0, 'referenced: kept');
+  assert.equal((await db.q(`delete from storage.objects where name = $1 returning id`, [old])).length, 0, 'older than 24h: kept');
+  assert.equal((await db.q(`delete from storage.objects where name = $1 returning id`, [orphan])).length, 1, 'own fresh orphan: deleted');
+  await db.asSystem();
+  assert.equal((await db.q(`select name from storage.objects where name in ($1, $2, $3)`, [orphan, referenced, old])).length, 2);
+});
+
 test('inventory: movement permissions per role', async () => {
   await db.asUser(u.admin);
   const item = await db.one(`insert into public.inventory_items (sku, name, category, reorder_level) values ('SUN-50', 'Sunscreen SPF 50', 'retail_product', 2) returning id`);
