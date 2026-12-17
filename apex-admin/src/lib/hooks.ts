@@ -78,7 +78,7 @@ export function useDismiss<T extends HTMLElement>(open: boolean, onClose: () => 
  *   ?new=1            open the page's "create" modal
  *   ?id=XX-1234       open that record's detail panel
  *   other params      page-specific prefill (leadId, patientId, date…)
- * Returns helpers to read and clear them.
+ * Returns helpers to read, set and clear them (history is replaced, not pushed).
  */
 export function useDeepLink() {
   const [params, setParams] = useSearchParams();
@@ -90,5 +90,20 @@ export function useDeepLink() {
     },
     [params, setParams],
   );
-  return { params, isNew: params.get("new") === "1", id: params.get("id"), clear };
+  /** Set one param, or delete it when `value` is null. */
+  const set = useCallback(
+    (key: string, value: string | null) => {
+      setParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          if (value === null) next.delete(key);
+          else next.set(key, value);
+          return next;
+        },
+        { replace: true },
+      );
+    },
+    [setParams],
+  );
+  return { params, isNew: params.get("new") === "1", id: params.get("id"), clear, set };
 }

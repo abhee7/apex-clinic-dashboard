@@ -19,7 +19,9 @@ import {
   type PreferredTime,
   type Service,
 } from "../types";
-import { isValidISODate, isValidPhone, normalizePhone } from "./selectors";
+import { isValidPhone, normalizePhone } from "./selectors";
+import { isValidISODate } from "../lib/dates";
+import { isRecord } from "../lib/utils";
 
 /* ------------------------------------------------- shared DB helpers */
 
@@ -110,7 +112,6 @@ export interface WebsiteEnquiry {
   status: LeadStatus;
 }
 
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 function str(v: unknown, max: number): string | undefined {
   if (typeof v !== "string" && typeof v !== "number") return undefined;

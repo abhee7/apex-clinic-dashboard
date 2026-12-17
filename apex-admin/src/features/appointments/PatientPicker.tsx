@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import { Search, UserPlus, X } from "lucide-react";
 import type { DB, ID, Service } from "@/types";
 import { Avatar, Badge, Button } from "@/components/ui";
-import { cn, formatPhone } from "@/lib/utils";
+import { cn, formatPhone, matchPerson } from "@/lib/utils";
 
 export interface PersonPick {
   kind: "patient" | "lead";
@@ -16,16 +16,15 @@ export interface PersonPick {
   meta: string;
 }
 
-function toPicks(db: DB, query: string): { groups: Array<{ label: string; items: PersonPick[] }>; total: number } {
-  const q = query.trim().toLowerCase();
-  const digits = q.replace(/\D/g, "");
-  const match = (name: string, id: string, phone: string) =>
-    !q || name.toLowerCase().includes(q) || id.toLowerCase().includes(q) || (digits.length >= 3 && phone.includes(digits));
+function toPicks(db: DB, query: string, withLeads: boolean): { groups: Array<{ label: string; items: PersonPick[] }>; total: number } {
+  const q = query.trim();
+  const match = (name: string, id: string, phone: string) => matchPerson(q, phone, [name, id]);
 
   const patients: PersonPick[] = [];
+  const patientLimit = !withLeads || q ? 6 : 4;
   const sortedPatients = q ? db.patients : [...db.patients].sort((a, b) => b.registeredAt.localeCompare(a.registeredAt));
   for (const p of sortedPatients) {
-    if (patients.length >= (q ? 6 : 4)) break;
+    if (patients.length >= patientLimit) break;
     if (!match(p.name, p.id, p.phone)) continue;
     patients.push({
       kind: "patient",
@@ -40,21 +39,23 @@ function toPicks(db: DB, query: string): { groups: Array<{ label: string; items:
   }
 
   const leads: PersonPick[] = [];
-  const openLeads = db.leads
-    .filter((l) => l.status !== "Converted" && l.status !== "Lost" && !l.patientId)
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-  for (const l of openLeads) {
-    if (leads.length >= (q ? 4 : 3)) break;
-    if (!match(l.name, l.id, l.phone)) continue;
-    leads.push({
-      kind: "lead",
-      id: l.id,
-      leadId: l.id,
-      name: l.name,
-      phone: l.phone,
-      concern: l.concern,
-      meta: `${l.id} · ${l.status} · ${formatPhone(l.phone)}`,
-    });
+  if (withLeads) {
+    const openLeads = db.leads
+      .filter((l) => l.status !== "Converted" && l.status !== "Lost" && !l.patientId)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    for (const l of openLeads) {
+      if (leads.length >= (q ? 4 : 3)) break;
+      if (!match(l.name, l.id, l.phone)) continue;
+      leads.push({
+        kind: "lead",
+        id: l.id,
+        leadId: l.id,
+        name: l.name,
+        phone: l.phone,
+        concern: l.concern,
+        meta: `${l.id} · ${l.status} · ${formatPhone(l.phone)}`,
+      });
+    }
   }
 
   const groups = [
@@ -64,30 +65,43 @@ function toPicks(db: DB, query: string): { groups: Array<{ label: string; items:
   return { groups, total: patients.length + leads.length };
 }
 
-/** Search existing patients and open leads by name, phone or ID. Results render inline (no clipping inside modals). */
+/**
+ * Search existing patients (and, unless `patientsOnly`, open leads) by name, phone or ID.
+ * Results render inline (no clipping inside modals). `onWalkIn` adds a "New walk-in" option.
+ */
 export function PatientCombobox({
   db,
   onPick,
   onWalkIn,
+  patientsOnly = false,
+  defaultOpen = false,
+  autoFocus,
   invalid,
+  id,
 }: {
   db: DB;
   onPick: (p: PersonPick) => void;
-  onWalkIn: (query: string) => void;
+  onWalkIn?: (query: string) => void;
+  patientsOnly?: boolean;
+  /** Show the suggestions straight away (before the input is clicked). */
+  defaultOpen?: boolean;
+  autoFocus?: boolean;
   invalid?: boolean;
+  id?: string;
 }) {
   const [query, setQuery] = useState("");
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(defaultOpen);
   const [active, setActive] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const listId = useId();
-  const { groups, total } = useMemo(() => toPicks(db, query), [db, query]);
+  const { groups, total } = useMemo(() => toPicks(db, query, !patientsOnly), [db, query, patientsOnly]);
   const flat = useMemo(() => groups.flatMap((g) => g.items), [groups]);
-  const optionCount = flat.length + 1; // + "New walk-in"
+  const optionCount = flat.length + (onWalkIn ? 1 : 0); // + "New walk-in"
 
   const choose = (index: number) => {
     if (index < flat.length) onPick(flat[index]);
-    else onWalkIn(query);
+    else if (onWalkIn) onWalkIn(query);
+    else return;
     setOpen(false);
   };
 
@@ -95,10 +109,10 @@ export function PatientCombobox({
     if (e.key === "ArrowDown") {
       e.preventDefault();
       if (!open) setOpen(true);
-      else setActive((a) => (a + 1) % optionCount);
+      else if (optionCount) setActive((a) => (a + 1) % optionCount);
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
-      setActive((a) => (a - 1 + optionCount) % optionCount);
+      if (optionCount) setActive((a) => (a - 1 + optionCount) % optionCount);
     } else if (e.key === "Enter") {
       if (!open) return;
       e.preventDefault();
@@ -117,22 +131,28 @@ export function PatientCombobox({
         <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-400" />
         <input
           ref={inputRef}
+          id={id}
           role="combobox"
           aria-expanded={open}
           aria-controls={listId}
           aria-autocomplete="list"
-          aria-activedescendant={open ? `${listId}-${active}` : undefined}
+          aria-activedescendant={open && optionCount ? `${listId}-${active}` : undefined}
           aria-invalid={invalid || undefined}
-          aria-label="Search patients and enquiries"
+          aria-label={patientsOnly ? "Search patients" : "Search patients and enquiries"}
           value={query}
-          placeholder="Search by name, phone or ID (PT-…, LD-…)"
+          placeholder={patientsOnly ? "Search by name, phone or patient ID" : "Search by name, phone or ID (PT-…, LD-…)"}
+          autoComplete="off"
+          autoFocus={autoFocus}
           onChange={(e) => {
             setQuery(e.target.value);
             setActive(0);
             setOpen(true);
           }}
           onClick={() => setOpen(true)}
-          onBlur={() => setOpen(false)}
+          onBlur={() => {
+            // The payments picker (patientsOnly) keeps its list visible, as it did before the merge.
+            if (!patientsOnly) setOpen(false);
+          }}
           onKeyDown={onKeyDown}
           className={cn(
             "h-10 w-full rounded-[10px] bg-white pl-9 pr-9 text-[13.5px] text-ink-900 shadow-[0_1px_2px_rgb(15_23_42/0.04)] ring-1 ring-inset ring-line-strong transition-[box-shadow] placeholder:text-ink-400 hover:ring-ink-300 focus:outline-none focus:shadow-glow focus:ring-[1.5px] focus:ring-brand-500",
@@ -167,7 +187,7 @@ export function PatientCombobox({
             <div id={listId} role="listbox" className="scroll-thin mt-2 max-h-[280px] overflow-y-auto rounded-xl bg-white p-1 ring-1 ring-line">
               {total === 0 && (
                 <p className="px-3 py-3 text-[12.5px] text-ink-500">
-                  No patient or open enquiry matches “{query.trim()}”.
+                  {patientsOnly ? "No patient matches" : "No patient or open enquiry matches"} “{query.trim()}”.
                 </p>
               )}
               {groups.map((g) => (
@@ -204,26 +224,28 @@ export function PatientCombobox({
                   })}
                 </div>
               ))}
-              <div className="border-t border-line pt-1">
-                <button
-                  id={`${listId}-${flat.length}`}
-                  type="button"
-                  role="option"
-                  aria-selected={active === flat.length}
-                  onMouseDown={(e) => e.preventDefault()}
-                  onMouseEnter={() => setActive(flat.length)}
-                  onClick={() => choose(flat.length)}
-                  className={cn(
-                    "flex w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left text-[13px] font-medium text-brand-700 transition-colors",
-                    active === flat.length ? "bg-brand-50" : "hover:bg-brand-50/70",
-                  )}
-                >
-                  <span className="grid h-8 w-8 place-items-center rounded-full bg-brand-50 ring-1 ring-brand-600/15">
-                    <UserPlus size={15} />
-                  </span>
-                  New walk-in patient{query.trim() ? ` “${query.trim()}”` : ""}
-                </button>
-              </div>
+              {onWalkIn && (
+                <div className="border-t border-line pt-1">
+                  <button
+                    id={`${listId}-${flat.length}`}
+                    type="button"
+                    role="option"
+                    aria-selected={active === flat.length}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onMouseEnter={() => setActive(flat.length)}
+                    onClick={() => choose(flat.length)}
+                    className={cn(
+                      "flex w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left text-[13px] font-medium text-brand-700 transition-colors",
+                      active === flat.length ? "bg-brand-50" : "hover:bg-brand-50/70",
+                    )}
+                  >
+                    <span className="grid h-8 w-8 place-items-center rounded-full bg-brand-50 ring-1 ring-brand-600/15">
+                      <UserPlus size={15} />
+                    </span>
+                    New walk-in patient{query.trim() ? ` “${query.trim()}”` : ""}
+                  </button>
+                </div>
+              )}
             </div>
           </motion.div>
         )}
@@ -266,5 +288,40 @@ export function SelectedPatientChip({
         Change
       </Button>
     </div>
+  );
+}
+
+/** Controlled patient-only select: the chip once a patient is chosen, else the search combobox. */
+export function PatientSelect({
+  db,
+  value,
+  onChange,
+  invalid,
+  id,
+}: {
+  db: DB;
+  value: ID;
+  onChange: (patientId: ID) => void;
+  invalid?: boolean;
+  id?: string;
+}) {
+  const [browsing, setBrowsing] = useState(false);
+  const selected = value ? db.patients.find((p) => p.id === value) : undefined;
+  if (selected && !browsing) {
+    return <SelectedPatientChip name={selected.name} phone={selected.phone} patientId={selected.id} onChange={() => setBrowsing(true)} />;
+  }
+  return (
+    <PatientCombobox
+      db={db}
+      id={id}
+      patientsOnly
+      defaultOpen
+      autoFocus={browsing}
+      invalid={invalid}
+      onPick={(p) => {
+        if (p.patientId) onChange(p.patientId);
+        setBrowsing(false);
+      }}
+    />
   );
 }

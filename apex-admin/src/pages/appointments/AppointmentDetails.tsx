@@ -19,8 +19,9 @@ import {
 } from "lucide-react";
 import type { Appointment, AppointmentStatus } from "@/types";
 import { useData } from "@/data/store";
-import { isActiveAppointment, todayISO } from "@/data/selectors";
+import { isActiveAppointment } from "@/data/selectors";
 import { AppointmentStatusBadge, Avatar, Badge, Button, DetailList, PaymentStatusBadge, SlideOver, useToast } from "@/components/ui";
+import { telHref, whatsappHref } from "@/lib/contact";
 import { TONE_CLASSES } from "@/lib/status";
 import { cn, formatDate, formatINR, formatPhone, formatTime12, formatWeekday, timeAgo } from "@/lib/utils";
 import {
@@ -31,6 +32,7 @@ import {
   relativeDayLabel,
 } from "@/features/appointments/schedule";
 import type { MoveTarget } from "./TimeGrid";
+import { todayISO } from "@/lib/dates";
 
 interface StatusAction {
   label: string;
@@ -183,7 +185,6 @@ export function AppointmentDetails({
   };
 
   const actions = actionsFor(a.status);
-  const digits = a.phone.replace(/\D/g, "").slice(-10);
 
   return (
     <SlideOver
@@ -258,14 +259,14 @@ export function AppointmentDetails({
 
         {/* Contact */}
         <div className="flex flex-wrap gap-2">
-          <Button size="sm" variant="secondary" icon={Phone} onClick={() => (window.location.href = `tel:+91${digits}`)}>
+          <Button size="sm" variant="secondary" icon={Phone} onClick={() => (window.location.href = telHref(a.phone))}>
             Call
           </Button>
           <Button
             size="sm"
             variant="secondary"
             icon={MessageCircle}
-            onClick={() => window.open(`https://wa.me/91${digits}`, "_blank", "noopener,noreferrer")}
+            onClick={() => window.open(whatsappHref(a.phone), "_blank", "noopener,noreferrer")}
           >
             WhatsApp
           </Button>

@@ -3,9 +3,10 @@ import { useNavigate } from "react-router-dom";
 import { motion } from "framer-motion";
 import { ArrowUpRight, CalendarPlus, Clock, IndianRupee, UserPlus, UserRoundPlus, Zap, type LucideIcon } from "lucide-react";
 import { Card, CardHeader } from "@/components/ui";
-import { clinicHoursFor, isActiveAppointment, minutesToTime, timeToMinutes, todayISO } from "@/data/selectors";
+import { clinicHoursFor, isActiveAppointment } from "@/data/selectors";
 import type { DB } from "@/types";
 import { cn, formatTime12 } from "@/lib/utils";
+import { minutesToTime, timeToMinutes, todayISO } from "@/lib/dates";
 
 interface QuickAction {
   label: string;

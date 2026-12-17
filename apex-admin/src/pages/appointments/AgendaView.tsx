@@ -1,12 +1,12 @@
 import { useMemo } from "react";
 import { motion } from "framer-motion";
 import type { Appointment, Dermatologist } from "@/types";
-import { todayISO } from "@/data/selectors";
 import { AppointmentStatusBadge, Avatar } from "@/components/ui";
 import { TONE_CLASSES } from "@/lib/status";
 import { cn, formatINR, formatPhone, formatTime12 } from "@/lib/utils";
 import { formatDuration, formatLongDate, relativeDayLabel, weekDates } from "@/features/appointments/schedule";
 import { groupByDate } from "./CalendarViews";
+import { todayISO } from "@/lib/dates";
 
 /** Agenda: the visible week grouped by day with sticky date headers. Default on phones. */
 export function AgendaView({

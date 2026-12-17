@@ -3,7 +3,7 @@ import { Badge, Button, Card, CardHeader, EmptyState, Table, Td, Th, Tr } from "
 import type { TreatmentStat } from "@/data/selectors";
 import { CATEGORY_TONE, CHART } from "@/lib/status";
 import { cn, formatINR, formatNumber } from "@/lib/utils";
-import { ShareBar, pctText, sharePct } from "@/pages/overview/chartKit";
+import { ShareBar, pctText, sharePct } from "@/components/charts/chartKit";
 
 export function TreatmentTable({
   treatments,

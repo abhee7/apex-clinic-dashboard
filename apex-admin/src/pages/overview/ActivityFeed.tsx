@@ -2,7 +2,8 @@ import { useNavigate } from "react-router-dom";
 import { motion } from "framer-motion";
 import { Activity as ActivityIcon, CalendarDays, CreditCard, Inbox, Settings, UserRound, type LucideIcon } from "lucide-react";
 import { Card, CardHeader, EmptyState } from "@/components/ui";
-import type { Activity, ActivityKind, DB } from "@/types";
+import type { ActivityKind, DB } from "@/types";
+import { activityTarget } from "@/lib/activity";
 import { cn, timeAgo } from "@/lib/utils";
 
 const KIND_ICON: Record<ActivityKind, LucideIcon> = {
@@ -20,22 +21,6 @@ const KIND_TONE: Record<ActivityKind, string> = {
   system: "bg-muted text-ink-500 ring-ink-900/[0.05]",
 };
 
-function targetOf(a: Activity): string | null {
-  if (!a.refId) return null;
-  switch (a.kind) {
-    case "lead":
-      return `/leads?id=${a.refId}`;
-    case "patient":
-      return `/patients?id=${a.refId}`;
-    case "appointment":
-      return `/appointments?id=${a.refId}`;
-    case "payment":
-      return `/payments?id=${a.refId}`;
-    default:
-      return null;
-  }
-}
-
 export function ActivityFeed({ db, className }: { db: DB; className?: string }) {
   const navigate = useNavigate();
   const items = db.activities.slice(0, 8);
@@ -49,7 +34,7 @@ export function ActivityFeed({ db, className }: { db: DB; className?: string }) 
         <ol className="relative flex-1 px-5 pb-4">
           {items.map((a, i) => {
             const Icon = KIND_ICON[a.kind];
-            const to = targetOf(a);
+            const to = activityTarget(a);
             const last = i === items.length - 1;
             const body = (
               <>

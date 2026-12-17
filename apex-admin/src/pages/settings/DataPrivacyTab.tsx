@@ -3,7 +3,8 @@ import { Database, Download, Globe, RefreshCw, RotateCcw, ShieldCheck } from "lu
 import { useData } from "@/data/store";
 import { Badge, Button, Card, CardBody, CardHeader, ConfirmDialog, useToast } from "@/components/ui";
 import { usePersistentState } from "@/lib/hooks";
-import { formatDate, formatNumber, pluralize, timeAgo, toISODate } from "@/lib/utils";
+import { formatDate, formatNumber, pluralize, timeAgo } from "@/lib/utils";
+import { todayISO } from "@/lib/dates";
 
 const LAST_SYNC_KEY = "apex.crm.lastWebsiteSync";
 
@@ -41,7 +42,7 @@ export function DataPrivacyTab() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `apex-crm-export-${toISODate(new Date())}.json`;
+    a.download = `apex-crm-export-${todayISO()}.json`;
     document.body.appendChild(a);
     a.click();
     a.remove();

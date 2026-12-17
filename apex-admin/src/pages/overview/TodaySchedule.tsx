@@ -3,10 +3,11 @@ import { useNavigate } from "react-router-dom";
 import { motion } from "framer-motion";
 import { CalendarDays, CalendarPlus, Moon } from "lucide-react";
 import { AppointmentStatusBadge, Avatar, Button, Card, CardHeader, EmptyState } from "@/components/ui";
-import { clinicHoursFor, dermatologistById, todayISO, todaysSchedule, toDateTime } from "@/data/selectors";
+import { clinicHoursFor, dermatologistById, todaysSchedule } from "@/data/selectors";
 import type { Appointment, DB } from "@/types";
 import { TONE_CLASSES } from "@/lib/status";
 import { cn, formatTime12 } from "@/lib/utils";
+import { todayISO, toDateTime } from "@/lib/dates";
 
 const nowFmt = new Intl.DateTimeFormat("en-IN", { hour: "numeric", minute: "2-digit", hour12: true });
 

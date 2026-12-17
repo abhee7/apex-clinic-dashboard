@@ -17,17 +17,14 @@ import {
 } from "@/types";
 import { useData } from "@/data/store";
 import {
-  addDaysISO,
   clinicHoursError,
   clinicHoursFor,
   findConflictIn,
   isActiveAppointment,
-  isValidISODate,
   isValidPhone,
   leadById,
   normalizePhone,
   patientById,
-  todayISO,
 } from "@/data/selectors";
 import { Button, Field, Input, Modal, Select, Textarea, useToast } from "@/components/ui";
 import { TONE_CLASSES } from "@/lib/status";
@@ -35,8 +32,6 @@ import { cn, formatINR, formatTime12, formatWeekday } from "@/lib/utils";
 import { PatientCombobox, SelectedPatientChip, type PersonPick } from "./PatientPicker";
 import {
   DURATION_OPTIONS,
-  MONTHS_SHORT,
-  WEEKDAYS_SHORT,
   daySlots,
   formatTimeRange,
   isPastSlot,
@@ -44,6 +39,7 @@ import {
   suggestedFee,
   type SlotInfo,
 } from "./schedule";
+import { addDaysISO, isValidISODate, todayISO, MONTHS_SHORT, WEEKDAYS_SHORT } from "@/lib/dates";
 
 /* =====================================================================
    SHARED COMPONENT CONTRACT (owned by the Appointments developer).

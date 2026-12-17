@@ -5,7 +5,7 @@ import { Card, CardHeader, ChartTooltip, Legend } from "@/components/ui";
 import type { MonthPoint } from "@/data/selectors";
 import { CHART } from "@/lib/status";
 import { cn, formatNumber } from "@/lib/utils";
-import { ANIM_MS, AXIS, ChartEmpty, Figure, GRID, LINE_CURSOR, fmtCount, monthLabel, monthName, pctText, sharePct } from "./chartKit";
+import { ANIM_MS, AXIS, ChartEmpty, Figure, GRID, LINE_CURSOR, fmtCount, monthLabel, monthName, pctText, sharePct } from "@/components/charts/chartKit";
 
 /** Two smooth series: new registrations vs returning patients per month. Reused by Reports. */
 export function PatientMixPlot({ data, height }: { data: MonthPoint[]; height?: number }) {

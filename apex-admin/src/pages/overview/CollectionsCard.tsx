@@ -7,7 +7,7 @@ import { paymentMethodSplit, type MonthPoint } from "@/data/selectors";
 import type { DB } from "@/types";
 import { CHART } from "@/lib/status";
 import { cn, formatINR, formatINRCompact } from "@/lib/utils";
-import { ANIM_MS, AXIS, BAR_CURSOR, ChartEmpty, Figure, GRID, fmtINR, monthLabel, monthName, pctText, sharePct } from "./chartKit";
+import { ANIM_MS, AXIS, BAR_CURSOR, ChartEmpty, Figure, GRID, monthLabel, monthName, pctText, sharePct } from "@/components/charts/chartKit";
 
 export function CollectionsCard({ db, series, className }: { db: DB; series: MonthPoint[]; className?: string }) {
   const navigate = useNavigate();
@@ -50,7 +50,7 @@ export function CollectionsCard({ db, series, className }: { db: DB; series: Mon
                 <CartesianGrid {...GRID} />
                 <XAxis dataKey="key" {...AXIS} tickFormatter={(k: string) => monthName(k)} />
                 <YAxis {...AXIS} width={48} tickFormatter={(v: number) => formatINRCompact(v)} />
-                <Tooltip cursor={BAR_CURSOR} content={<ChartTooltip format={fmtINR} labelFormat={monthLabel} />} />
+                <Tooltip cursor={BAR_CURSOR} content={<ChartTooltip format={formatINR} labelFormat={monthLabel} />} />
                 <Bar dataKey="revenue" name="Collected" stackId="p" fill={CHART.teal} maxBarSize={20} animationDuration={ANIM_MS} />
                 <Bar dataKey="outstanding" name="Outstanding" stackId="p" fill={CHART.champagne} radius={[5, 5, 0, 0]} maxBarSize={20} animationDuration={ANIM_MS} />
               </BarChart>

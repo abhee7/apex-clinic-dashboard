@@ -3,10 +3,11 @@ import { useNavigate } from "react-router-dom";
 import { motion } from "framer-motion";
 import { CalendarClock, CalendarPlus } from "lucide-react";
 import { Button, Card, CardHeader, EmptyState } from "@/components/ui";
-import { addDaysISO, dermatologistById, todayISO, upcomingAppointments } from "@/data/selectors";
+import { dermatologistById, upcomingAppointments } from "@/data/selectors";
 import type { DB } from "@/types";
 import { TONE_CLASSES } from "@/lib/status";
-import { cn, formatTime12, parseISODate } from "@/lib/utils";
+import { cn, formatTime12 } from "@/lib/utils";
+import { addDaysISO, todayISO, toDate } from "@/lib/dates";
 
 const monthFmt = new Intl.DateTimeFormat("en-IN", { month: "short" });
 const dayFmt = new Intl.DateTimeFormat("en-IN", { weekday: "short" });
@@ -15,7 +16,7 @@ function relativeDay(date: string): string {
   const today = todayISO();
   if (date === today) return "Today";
   if (date === addDaysISO(today, 1)) return "Tomorrow";
-  return dayFmt.format(parseISODate(date));
+  return dayFmt.format(toDate(date));
 }
 
 export function UpcomingList({ db, className }: { db: DB; className?: string }) {
@@ -49,7 +50,7 @@ export function UpcomingList({ db, className }: { db: DB; className?: string }) 
       ) : (
         <ul className="flex-1 space-y-0.5 px-2.5 pb-3">
           {items.map((a, i) => {
-            const d = parseISODate(a.date);
+            const d = toDate(a.date);
             const derm = dermatologistById(db, a.dermatologistId);
             const isToday = a.date === todayISO();
             return (

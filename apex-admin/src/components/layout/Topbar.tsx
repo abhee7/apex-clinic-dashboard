@@ -26,6 +26,7 @@ import { Avatar, Button, ConfirmDialog, Menu, useToast } from "@/components/ui";
 import { useDismiss, usePersistentState } from "@/lib/hooks";
 import { cn, timeAgo } from "@/lib/utils";
 import type { ActivityKind } from "@/types";
+import { activityTarget } from "@/lib/activity";
 import { ROUTE_LABELS } from "./nav";
 
 const KIND_ICON: Record<ActivityKind, typeof Inbox> = {
@@ -73,15 +74,6 @@ function Notifications() {
   const items = db.activities.slice(0, 12);
   const unread = items.filter((a) => !seenAt || a.at > seenAt).length;
 
-  const target = (kind: ActivityKind, refId?: string) => {
-    if (!refId) return null;
-    if (kind === "lead") return `/leads?id=${refId}`;
-    if (kind === "patient") return `/patients?id=${refId}`;
-    if (kind === "appointment") return `/appointments?id=${refId}`;
-    if (kind === "payment") return `/payments?id=${refId}`;
-    return null;
-  };
-
   return (
     <div ref={ref} className="relative">
       <Button variant="ghost" size="icon" aria-label={`Notifications${unread ? `, ${unread} unread` : ""}`} onClick={() => setOpen((o) => !o)} icon={Bell} />
@@ -110,7 +102,7 @@ function Notifications() {
               {items.length === 0 && <p className="px-4 py-10 text-center text-[13px] text-ink-500">No activity yet.</p>}
               {items.map((a) => {
                 const Icon = KIND_ICON[a.kind];
-                const to = target(a.kind, a.refId);
+                const to = activityTarget(a);
                 const isNew = !seenAt || a.at > seenAt;
                 return (
                   <button

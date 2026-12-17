@@ -4,7 +4,7 @@ import { Card, CardHeader, ChartTooltip, Legend } from "@/components/ui";
 import type { MonthPoint } from "@/data/selectors";
 import { CHART } from "@/lib/status";
 import { cn, formatINR, formatINRCompact, formatNumber } from "@/lib/utils";
-import { ANIM_MS, AXIS, BAR_CURSOR, ChartEmpty, GRID, monthLabel, monthName } from "@/pages/overview/chartKit";
+import { ANIM_MS, AXIS, BAR_CURSOR, ChartEmpty, GRID, monthLabel, monthName } from "@/components/charts/chartKit";
 
 const fmt = (v: number, name?: string): string => (name === "Completed visits" ? formatNumber(v) : formatINR(v));
 

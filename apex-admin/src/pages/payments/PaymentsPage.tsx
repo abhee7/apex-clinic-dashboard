@@ -11,11 +11,15 @@ import {
   Card,
   CardHeader,
   ChartTooltip,
+  clampPage,
   ConfirmDialog,
   EmptyState,
+  FloatingMenu,
   KpiCard,
   Legend,
+  PAGE_SIZE,
   PageHeader,
+  Pagination,
   PaymentStatusBadge,
   SearchInput,
   Segmented,
@@ -28,19 +32,18 @@ import {
   Th,
   Tr,
   useToast,
-  type MenuItem,
+  type FloatingMenuEntry,
 } from "@/components/ui";
 import { useDebounced, useDeepLink, useMediaQuery, useSimulatedLoading } from "@/lib/hooks";
 import { CHART } from "@/lib/status";
-import { cn, downloadCSV, formatDate, formatDateShort, formatINR, formatINRCompact, formatNumber, toISODate } from "@/lib/utils";
+import { cn, downloadCSV, formatDate, formatDateShort, formatINR, formatINRCompact, formatNumber } from "@/lib/utils";
 import { PAYMENT_METHODS, PAYMENT_STATUSES, type Payment, type PaymentMethod, type PaymentStatus } from "@/types";
-import { clampPage, PAGE_SIZE, Pagination } from "../patients/Pagination";
-import { CollectModal } from "./CollectModal";
-import { InvoiceModal } from "./InvoiceModal";
-import { METHOD_ICON } from "./MethodPicker";
-import { RecordPaymentModal } from "./RecordPaymentModal";
-import { RowMenu } from "./RowMenu";
-import { DATE_PRESETS, paymentKpis, presetFrom, type DatePreset } from "./paymentStats";
+import { CollectModal } from "@/features/payments/CollectModal";
+import { InvoiceModal } from "@/features/payments/InvoiceModal";
+import { METHOD_ICON } from "@/features/payments/MethodPicker";
+import { RecordPaymentModal } from "@/features/payments/RecordPaymentModal";
+import { DATE_PRESETS, paymentKpis, presetFrom, type DatePreset } from "@/features/payments/paymentStats";
+import { todayISO } from "@/lib/dates";
 
 type StatusFilter = "all" | PaymentStatus;
 const METHOD_COLOR: Record<PaymentMethod, string> = {
@@ -139,15 +142,15 @@ export default function PaymentsPage() {
   };
 
   const exportCSV = () => {
-    downloadCSV(`apex-invoices-${toISODate(new Date())}.csv`, [
+    downloadCSV(`apex-invoices-${todayISO()}.csv`, [
       ["Invoice", "Payment ID", "Patient", "Patient ID", "Description", "Date", "Amount", "Paid", "Balance", "Method", "Status"],
       ...rows.map((p) => [p.invoiceNo, p.id, p.patientName, p.patientId, p.description, p.date, p.amount, p.paid, outstandingOf(p), p.method, p.status]),
     ]);
     toast({ title: "Invoices exported", description: `${formatNumber(rows.length)} rows downloaded as CSV.` });
   };
 
-  const actionsFor = (p: Payment): MenuItem[] => {
-    const items: MenuItem[] = [];
+  const actionsFor = (p: Payment): FloatingMenuEntry[] => {
+    const items: FloatingMenuEntry[] = [];
     if (outstandingOf(p) > 0) items.push({ label: "Collect balance", icon: Wallet, onClick: () => setCollecting(p), hint: formatINRCompact(outstandingOf(p)) });
     items.push({ label: "View invoice", icon: Eye, onClick: () => openInvoice(p) });
     // only money actually collected can be refunded (an unpaid invoice is deleted instead)
@@ -405,7 +408,7 @@ export default function PaymentsPage() {
                     {outstandingOf(p) > 0 && <span className="font-medium text-rose-600 tabular">· {formatINR(outstandingOf(p))} due</span>}
                   </div>
                 </div>
-                <RowMenu label={`Actions for ${p.invoiceNo}`} items={actionsFor(p)} />
+                <FloatingMenu label={`Actions for ${p.invoiceNo}`} entries={actionsFor(p)} width={210} />
               </motion.li>
             ))}
           </ul>
@@ -465,7 +468,7 @@ export default function PaymentsPage() {
                         {due > 0 && (
                           <Button size="icon-sm" variant="ghost" icon={Wallet} aria-label={`Collect balance for ${p.invoiceNo}`} title="Collect balance" onClick={() => setCollecting(p)} />
                         )}
-                        <RowMenu label={`Actions for ${p.invoiceNo}`} items={actionsFor(p)} />
+                        <FloatingMenu label={`Actions for ${p.invoiceNo}`} entries={actionsFor(p)} width={210} />
                       </div>
                     </Td>
                   </Tr>

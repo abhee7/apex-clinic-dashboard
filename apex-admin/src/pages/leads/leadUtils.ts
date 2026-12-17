@@ -10,7 +10,9 @@ import {
 } from "lucide-react";
 import type { Lead, LeadSource, LeadStatus, NoteKind, Service } from "@/types";
 import type { BadgeTone } from "@/lib/status";
-import { downloadCSV, firstName, formatDate, parseISODate, toISODate } from "@/lib/utils";
+import { downloadCSV, firstName, formatDate, matchPerson } from "@/lib/utils";
+import { addDaysISO, isoToLocalDate, todayISO } from "@/lib/dates";
+import { whatsappHref } from "@/lib/contact";
 
 /* ------------------------------------------------------------ model */
 
@@ -70,35 +72,17 @@ export interface LeadActions {
 
 /* ------------------------------------------------------------ dates */
 
-export function localDateOf(iso: string): string {
-  return toISODate(new Date(iso));
-}
-
-function shiftISO(iso: string, days: number): string {
-  const d = parseISODate(iso);
-  d.setDate(d.getDate() + days);
-  return toISODate(d);
-}
-
-/** Monday of the week containing `d` (local). */
-export function startOfWeekISO(d: Date = new Date()): string {
-  const x = new Date(d.getFullYear(), d.getMonth(), d.getDate());
-  const offset = (x.getDay() + 6) % 7;
-  x.setDate(x.getDate() - offset);
-  return toISODate(x);
-}
-
 export function dateBounds(f: LeadFilterState, now: Date = new Date()): { from?: string; to?: string } {
-  const today = toISODate(now);
+  const today = todayISO(now);
   switch (f.date) {
     case "today":
       return { from: today, to: today };
     case "7d":
-      return { from: shiftISO(today, -6), to: today };
+      return { from: addDaysISO(today, -6), to: today };
     case "30d":
-      return { from: shiftISO(today, -29), to: today };
+      return { from: addDaysISO(today, -29), to: today };
     case "month":
-      return { from: toISODate(new Date(now.getFullYear(), now.getMonth(), 1)), to: today };
+      return { from: todayISO(new Date(now.getFullYear(), now.getMonth(), 1)), to: today };
     case "custom": {
       const a = f.from || undefined;
       const b = f.to || undefined;
@@ -127,11 +111,7 @@ export function weekCounts(leads: readonly Lead[], now: Date = new Date()): { th
 /* ------------------------------------------------------- filtering */
 
 export function matchesSearch(l: Lead, query: string): boolean {
-  const q = query.trim().toLowerCase();
-  if (!q) return true;
-  const digits = q.replace(/\D/g, "");
-  if (digits.length >= 3 && (l.phone.includes(digits) || `91${l.phone}`.includes(digits))) return true;
-  return [l.name, l.id, l.email, l.concern, l.websiteRef].some((v) => v !== undefined && v.toLowerCase().includes(q));
+  return matchPerson(query, l.phone, [l.name, l.id, l.email, l.concern, l.websiteRef]);
 }
 
 export function filterLeads(leads: readonly Lead[], f: LeadFilterState, query: string, now: Date = new Date()): Lead[] {
@@ -143,7 +123,7 @@ export function filterLeads(leads: readonly Lead[], f: LeadFilterState, query: s
     if (sources && !sources.has(l.source)) return false;
     if (f.concern && l.concern !== f.concern) return false;
     if (from || to) {
-      const d = localDateOf(l.createdAt);
+      const d = isoToLocalDate(l.createdAt);
       if (from && d < from) return false;
       if (to && d > to) return false;
     }
@@ -195,17 +175,14 @@ export const NOTE_META: Record<NoteKind, { icon: LucideIcon; label: string; cls:
   system: { icon: Sparkles, label: "System", cls: "bg-brand-50 text-brand-700 ring-brand-600/15" },
 };
 
-export function telHref(phone: string): string {
-  return `tel:+91${phone}`;
-}
-
-export function whatsappHref(lead: Lead, clinicName = "APEX Speciality Clinic"): string {
+/** WhatsApp link with a friendly first reply to the enquiry. */
+export function leadWhatsappHref(lead: Lead, clinicName = "APEX Speciality Clinic"): string {
   const text =
     `Hello ${firstName(lead.name)}, this is ${clinicName}, Pune. ` +
     `Thank you for your enquiry about ${lead.concern.toLowerCase()}. ` +
     `We would be happy to help you book a consultation with our dermatologist. ` +
     `Please let us know a day and time that suits you.`;
-  return `https://wa.me/91${lead.phone}?text=${encodeURIComponent(text)}`;
+  return whatsappHref(lead.phone, text);
 }
 
 export function exportLeadsCSV(leads: readonly Lead[]): void {
@@ -245,7 +222,7 @@ export function exportLeadsCSV(leads: readonly Lead[]): void {
     l.patientId,
     l.message,
   ]);
-  downloadCSV(`apex-leads-${toISODate(new Date())}.csv`, [header, ...rows]);
+  downloadCSV(`apex-leads-${todayISO()}.csv`, [header, ...rows]);
 }
 
 export function genderShort(g: Lead["gender"]): string | undefined {

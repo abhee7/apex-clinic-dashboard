@@ -9,7 +9,7 @@ import { KpiGrid } from "./KpiGrid";
 import { LeadFunnel } from "./LeadFunnel";
 import { OverviewHeader } from "./OverviewHeader";
 import { OverviewSkeleton } from "./OverviewSkeleton";
-import { PatientMixChart } from "./PatientMixChart";
+import { PatientMixChart } from "@/components/charts/PatientMixChart";
 import { QuickActions } from "./QuickActions";
 import { RecentLeads } from "./RecentLeads";
 import { RevenueChart } from "./RevenueChart";

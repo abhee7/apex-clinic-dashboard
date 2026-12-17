@@ -28,9 +28,10 @@ import {
   type Service,
 } from "../types";
 import { createRng, type Rng } from "./rng";
-import { addDaysISO, clinicHoursFor, daysBetween, formatINR, formatTime12, minutesToTime, toDate, toDateTime, todayISO } from "./selectors";
+import { clinicHoursFor } from "./selectors";
+import { addDaysISO, byDateTime, DAY_MS, dayLabel, daysBetween, isoToLocalDate, minutesToTime, toDate, toDateTime, todayISO } from "../lib/dates";
+import { formatINR, formatTime12 } from "../lib/utils";
 
-const DAY_MS = 86_400_000;
 const MIN_MS = 60_000;
 const SEED = 0x5eed_a9e7;
 
@@ -234,7 +235,6 @@ const PATIENT_NOTES = [
   "Likes a reminder call the day before",
 ];
 const PREFERRED: readonly PreferredTime[] = ["11 AM – 1 PM", "1 PM – 4 PM", "4 PM – 7 PM", "7 PM – 9 PM", "Any time"];
-const MONTH_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 /* -------------------------------------------------------- internal model */
 
@@ -300,10 +300,6 @@ interface ApptT {
 /* ------------------------------------------------------------- helpers */
 
 const lower = (s: string): string => s.toLowerCase();
-const dayLabel = (iso: string): string => {
-  const d = toDate(iso);
-  return `${d.getDate()} ${MONTH_SHORT[d.getMonth()]}`;
-};
 const isClinicDay = (iso: string): boolean => clinicHoursFor(iso) !== null;
 const startMs = (date: string, time: string): number => toDateTime(date, time).getTime();
 const at = (ms: number): string => new Date(ms).toISOString();
@@ -619,7 +615,7 @@ export function createSeedDB(now: Date = new Date()): DB {
 
   // a few lost leads had booked and then cancelled / not turned up
   rng
-    .shuffle(leads.filter((l) => l.status === "Lost" && l.source !== "Walk-in" && daysBetween(todayISO(new Date(l.createdAt)), today) >= 10))
+    .shuffle(leads.filter((l) => l.status === "Lost" && l.source !== "Walk-in" && daysBetween(isoToLocalDate(l.createdAt), today) >= 10))
     .slice(0, 6)
     .forEach((l, i) => {
       l.lostBooking = i % 2 === 0 ? "No-show" : "Cancelled";
@@ -800,7 +796,7 @@ export function createSeedDB(now: Date = new Date()): DB {
   const lostBookings = new Map<string, LeadT[]>();
   for (const l of leads) {
     if (!l.lostBooking) continue;
-    const d = nextClinicDay(addDaysISO(todayISO(new Date(l.createdAt)), rng.int(2, 6)));
+    const d = nextClinicDay(addDaysISO(isoToLocalDate(l.createdAt), rng.int(2, 6)));
     if (d >= today) {
       l.lostBooking = undefined;
       continue;
@@ -1066,7 +1062,7 @@ export function createSeedDB(now: Date = new Date()): DB {
   leadsSorted.forEach((l, i) => (l.id = `LD-${1001 + i}`));
   const patientsSorted = patients.filter((p) => p.registeredAt !== "").sort((a, b) => a.registeredAt.localeCompare(b.registeredAt));
   patientsSorted.forEach((p, i) => (p.id = `PT-${2001 + i}`));
-  const apptsSorted = appts.slice().sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time) || a.doc.localeCompare(b.doc));
+  const apptsSorted = appts.slice().sort((a, b) => byDateTime(a, b) || a.doc.localeCompare(b.doc));
   apptsSorted.forEach((a, i) => (a.id = `AP-${5001 + i}`));
 
   /* ---------- appointments ---------- */

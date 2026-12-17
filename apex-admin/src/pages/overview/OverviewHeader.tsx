@@ -1,8 +1,9 @@
 import { useNavigate } from "react-router-dom";
 import { CalendarPlus, UserPlus } from "lucide-react";
 import { Button, PageHeader } from "@/components/ui";
-import { clinicHoursFor, minutesToTime, todayISO } from "@/data/selectors";
+import { clinicHoursFor } from "@/data/selectors";
 import { cn, formatINR, formatTime12 } from "@/lib/utils";
+import { minutesToTime, todayISO } from "@/lib/dates";
 
 const longDate = new Intl.DateTimeFormat("en-IN", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
 

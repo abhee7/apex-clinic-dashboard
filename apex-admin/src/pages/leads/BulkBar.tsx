@@ -2,10 +2,9 @@ import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import { ChevronDown, PhoneCall, Trash2, X } from "lucide-react";
 import { LEAD_STATUSES, type LeadStatus } from "@/types";
-import { Button } from "@/components/ui";
+import { Button, FloatingMenu } from "@/components/ui";
 import { LEAD_STATUS_TONE } from "@/lib/status";
 import { formatNumber } from "@/lib/utils";
-import { FloatingMenu } from "./LeadBits";
 import { TONE_DOT } from "./leadUtils";
 
 /** Floating selection bar for the table view (Linear-style). */

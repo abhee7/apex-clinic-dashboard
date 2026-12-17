@@ -18,9 +18,9 @@ import {
   type Service,
 } from "@/types";
 import { useData } from "@/data/store";
-import { clinicHoursFor, isValidISODate, normalizePhone } from "@/data/selectors";
+import { clinicHoursFor, normalizePhone } from "@/data/selectors";
 import { Button, Field, Input, Modal, Segmented, Select, Textarea } from "@/components/ui";
-import { toISODate } from "@/lib/utils";
+import { isValidISODate, todayISO } from "@/lib/dates";
 
 const SOURCE_ORDER: LeadSource[] = ["Manual", "Walk-in", "Phone", "WhatsApp", "Instagram", "Referral", "Website"];
 const EMAIL_RE = /^[^\s@?&=#<>"(),;:\\/]+@[^\s@?&=#<>"(),;:\\/]+\.[^\s@?&=#<>"(),;:\\/]{2,}$/; // same rule as the store
@@ -104,7 +104,7 @@ export function LeadFormModal({
   onSaved: (lead: Lead, created: boolean) => void;
 }) {
   const { addLead, updateLead, setLeadStatus } = useData();
-  const today = toISODate(new Date());
+  const today = todayISO();
   const schema = useMemo(() => makeSchema(lead?.preferredDate, today), [lead?.preferredDate, today]);
   const {
     register,

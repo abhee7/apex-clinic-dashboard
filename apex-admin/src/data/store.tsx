@@ -41,17 +41,13 @@ import { createSeedDB, defaultSettings } from "./seed";
 import {
   clinicHoursError,
   findConflictIn,
-  formatINR,
-  formatTime12,
   isActiveAppointment,
-  isValidISODate,
   isValidPhone,
-  isValidTime,
   normalizePhone,
-  toDate,
-  todayISO,
 } from "./selectors";
 import { importWebsiteLeads, makeActivity, makeNote, nextId, pushActivities, readWebsiteRows } from "./websiteSync";
+import { byDateTime, dayLabel, isoToLocalDate, isValidISODate, isValidTime, todayISO } from "../lib/dates";
+import { formatINR, formatTime12, isRecord } from "../lib/utils";
 
 /* ============================================================ helpers */
 
@@ -62,12 +58,6 @@ const fail = <T,>(error: string): Result<T> => ({ ok: false, error });
 
 const includes = <T extends string>(list: readonly T[], v: unknown): v is T =>
   typeof v === "string" && (list as readonly string[]).includes(v);
-
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const dayLabel = (iso: string): string => {
-  const d = toDate(iso);
-  return `${d.getDate()} ${MONTHS[d.getMonth()]}`;
-};
 
 function cleanName(raw: unknown, label = "Name"): Result<string> {
   const name = typeof raw === "string" ? raw.replace(/\s+/g, " ").trim() : "";
@@ -119,8 +109,6 @@ function derivePaymentStatus(amount: number, paid: number, explicit?: PaymentSta
   if (paid > 0) return "Partial";
   return "Pending";
 }
-
-const byDateTime = (a: Appointment, b: Appointment): number => (a.date + a.time).localeCompare(b.date + b.time);
 
 function withActivity(db: DB, activity: Activity): DB {
   return { ...db, activities: pushActivities(db.activities, activity) };
@@ -851,31 +839,8 @@ function freshDB(now: Date): DB {
   return importWebsiteLeads(seeded, readWebsiteRows(), now).db;
 }
 
-/** The pure operations behind DataApi, exported for tests/tools. Each returns { db, result }. */
-export const dataOps = {
-  addLead: addLeadOp,
-  updateLead: updateLeadOp,
-  setLeadStatus: setLeadStatusOp,
-  deleteLead: deleteLeadOp,
-  addLeadNote: addLeadNoteOp,
-  convertLead: convertLeadOp,
-  addPatient: addPatientOp,
-  updatePatient: updatePatientOp,
-  deletePatient: deletePatientOp,
-  addAppointment: addAppointmentOp,
-  updateAppointment: updateAppointmentOp,
-  setAppointmentStatus: setAppointmentStatusOp,
-  deleteAppointment: deleteAppointmentOp,
-  addPayment: addPaymentOp,
-  updatePayment: updatePaymentOp,
-  recordCollection: recordCollectionOp,
-  deletePayment: deletePaymentOp,
-  updateSettings: updateSettingsOp,
-} as const;
-
 /* ======================================================= persistence */
 
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 function isDB(v: unknown): v is DB {
   if (!isRecord(v) || v.version !== 1) return false;
@@ -940,7 +905,7 @@ function loadInitialDB(): DB {
   const now = new Date();
   const stored = readStoredDB().db;
   if (!stored) return createSeedDB(now);
-  const seededDay = Number.isNaN(Date.parse(stored.seededAt)) ? "" : todayISO(new Date(stored.seededAt));
+  const seededDay = Number.isNaN(Date.parse(stored.seededAt)) ? "" : isoToLocalDate(stored.seededAt);
   // stale, untouched demo data → silently re-seed for today (website rows re-imported as on reset)
   if (seededDay < todayISO(now) && !isTouched()) return freshDB(now);
   return stored;

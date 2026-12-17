@@ -5,7 +5,7 @@ import { Card, CardHeader, ChartTooltip, Legend, Segmented, Trend } from "@/comp
 import type { MonthPoint } from "@/data/selectors";
 import { CHART } from "@/lib/status";
 import { formatINR, formatINRCompact } from "@/lib/utils";
-import { ANIM_MS, AXIS, ChartEmpty, Figure, GRID, LINE_CURSOR, fmtINR, monthLabel, monthName } from "./chartKit";
+import { ANIM_MS, AXIS, ChartEmpty, Figure, GRID, LINE_CURSOR, monthLabel, monthName } from "@/components/charts/chartKit";
 
 type Range = "6" | "8" | "12";
 const RANGES: { value: Range; label: string }[] = [
@@ -71,7 +71,7 @@ export function RevenueChart({ series, mtdChange, className }: { series: MonthPo
                 <CartesianGrid {...GRID} />
                 <XAxis dataKey="key" {...AXIS} tickFormatter={(k: string) => monthName(k)} interval="preserveStartEnd" minTickGap={8} />
                 <YAxis {...AXIS} width={52} tickFormatter={(v: number) => formatINRCompact(v)} />
-                <Tooltip cursor={LINE_CURSOR} content={<ChartTooltip format={fmtINR} labelFormat={monthLabel} />} />
+                <Tooltip cursor={LINE_CURSOR} content={<ChartTooltip format={formatINR} labelFormat={monthLabel} />} />
                 <Area
                   type="monotone"
                   dataKey="revenue"

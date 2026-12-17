@@ -6,7 +6,7 @@ import { treatmentDistribution } from "@/data/selectors";
 import type { DB } from "@/types";
 import { CHART } from "@/lib/status";
 import { cn, formatNumber } from "@/lib/utils";
-import { ANIM_MS, ChartEmpty, DonutCentre, PieTooltip, ShareBar, pctText, sharePct } from "./chartKit";
+import { ANIM_MS, ChartEmpty, DonutCentre, PieTooltip, ShareBar, pctText, sharePct } from "@/components/charts/chartKit";
 
 const OTHER_COLOR = "#cbd5e1";
 

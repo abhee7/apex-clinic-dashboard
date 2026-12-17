@@ -9,9 +9,12 @@ import {
   Badge,
   Button,
   Card,
+  clampPage,
   EmptyState,
   KpiCard,
+  PAGE_SIZE,
   PageHeader,
+  Pagination,
   SearchInput,
   Segmented,
   Select,
@@ -25,12 +28,12 @@ import {
 } from "@/components/ui";
 import { useDebounced, useDeepLink, useMediaQuery, usePersistentState, useSimulatedLoading } from "@/lib/hooks";
 import { CATEGORY_TONE, CHART } from "@/lib/status";
-import { cn, downloadCSV, formatDate, formatDateShort, formatINR, formatNumber, formatPercent, formatPhone, formatTime12, timeAgo, toISODate } from "@/lib/utils";
+import { cn, downloadCSV, formatDate, formatDateShort, formatINR, formatNumber, formatPercent, formatPhone, formatTime12, timeAgo } from "@/lib/utils";
 import { GENDERS, type Gender, type Patient, type ServiceCategory } from "@/types";
-import { clampPage, PAGE_SIZE, Pagination } from "./Pagination";
 import { PatientFormModal } from "./PatientFormModal";
 import { PatientProfile } from "./PatientProfile";
 import { ageGender, buildPatientRows, matchesQuery, patientSummary, SORT_OPTIONS, sortRows, type PatientRow, type PatientSort } from "./patientData";
+import { isoToLocalDate, todayISO } from "@/lib/dates";
 
 type View = "table" | "cards";
 type CategoryFilter = "all" | ServiceCategory;
@@ -102,7 +105,7 @@ export default function PatientsPage() {
   const effectiveView: View = isMobile ? "cards" : view;
 
   const exportCSV = () => {
-    downloadCSV(`apex-patients-${toISODate(new Date())}.csv`, [
+    downloadCSV(`apex-patients-${todayISO()}.csv`, [
       ["Patient ID", "Name", "Mobile", "Email", "Age", "Gender", "Primary concern", "Category", "Previous treatments", "Visits", "Last consultation", "Next appointment", "Outstanding", "Source", "Registered"],
       ...rows.map((r) => [
         r.patient.id,
@@ -119,7 +122,7 @@ export default function PatientsPage() {
         r.next ? `${r.next.date} ${r.next.time}` : "",
         r.outstanding,
         r.patient.source,
-        toISODate(new Date(r.patient.registeredAt)),
+        isoToLocalDate(r.patient.registeredAt),
       ]),
     ]);
     toast({ title: "Patients exported", description: `${formatNumber(rows.length)} records downloaded as CSV.` });

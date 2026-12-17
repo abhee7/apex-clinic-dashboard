@@ -21,98 +21,8 @@ import {
   type ServiceCategory,
 } from "../types";
 
-/* ---------------------------------------------------------------- dates */
-
-const DAY_MS = 86_400_000;
-const pad2 = (n: number): string => String(n).padStart(2, "0");
-
-/** Local calendar date "YYYY-MM-DD". */
-export function todayISO(d: Date = new Date()): string {
-  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
-}
-
-/** Parse "YYYY-MM-DD" as a LOCAL date (midnight). Invalid input → Invalid Date. */
-export function toDate(iso: string): Date {
-  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
-  if (!m) return new Date(NaN);
-  return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
-}
-
-/** Local date + "HH:mm" → Date. */
-export function toDateTime(dateISO: string, time: string): Date {
-  const d = toDate(dateISO);
-  const mins = timeToMinutes(time);
-  d.setHours(Math.floor(mins / 60), mins % 60, 0, 0);
-  return d;
-}
-
-/** "YYYY-MM-DD" shifted by n calendar days. */
-export function addDaysISO(iso: string, n: number): string {
-  const d = toDate(iso);
-  d.setDate(d.getDate() + n);
-  return todayISO(d);
-}
-
-/** Whole calendar days from a to b (b - a). */
-export function daysBetween(aISO: string, bISO: string): number {
-  return Math.round((toDate(bISO).getTime() - toDate(aISO).getTime()) / DAY_MS);
-}
-
-export function isValidISODate(iso: string): boolean {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return false;
-  const d = toDate(iso);
-  return !Number.isNaN(d.getTime()) && todayISO(d) === iso;
-}
-
-export function isValidTime(time: string): boolean {
-  return /^([01]\d|2[0-3]):[0-5]\d$/.test(time);
-}
-
-export function timeToMinutes(time: string): number {
-  const [h, m] = time.split(":");
-  return Number(h) * 60 + Number(m);
-}
-
-export function minutesToTime(mins: number): string {
-  const m = ((Math.round(mins) % 1440) + 1440) % 1440;
-  return `${pad2(Math.floor(m / 60))}:${pad2(m % 60)}`;
-}
-
-/** "HH:mm" + minutes → "HH:mm" (wraps at midnight). */
-export function addMinutes(time: string, mins: number): string {
-  return minutesToTime(timeToMinutes(time) + mins);
-}
-
-/** "16:30" → "4:30 PM" */
-export function formatTime12(time: string): string {
-  const mins = timeToMinutes(time);
-  const h = Math.floor(mins / 60);
-  const m = mins % 60;
-  const suffix = h >= 12 ? "PM" : "AM";
-  const h12 = h % 12 === 0 ? 12 : h % 12;
-  return `${h12}:${pad2(m)} ${suffix}`;
-}
-
-/** "YYYY-MM" month key of a local date string or Date. */
-export function monthKey(d: Date | string): string {
-  const date = typeof d === "string" ? toDate(d) : d;
-  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}`;
-}
-
-const MONTH_LABELS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const;
-
-/** Local "YYYY-MM-DD" of an ISO timestamp. */
-export function isoToLocalDate(isoTimestamp: string): string {
-  return todayISO(new Date(isoTimestamp));
-}
-
-/* ---------------------------------------------------------- formatting */
-
-const inrFormatter = new Intl.NumberFormat("en-IN", { maximumFractionDigits: 0 });
-/** 3500 → "₹3,500" */
-export function formatINR(n: number): string {
-  return `₹${inrFormatter.format(Math.round(n))}`;
-}
+import { formatTime12, matchPerson } from "../lib/utils";
+import { DAY_MS, addDaysISO, byDateTime, isoToLocalDate, minutesToTime, monthKey, MONTHS_SHORT, timeToMinutes, toDate, toDateTime, todayISO } from "../lib/dates";
 
 /* -------------------------------------------------------- clinic hours */
 
@@ -471,7 +381,7 @@ export function monthlySeries(db: DB, months = 8, now: Date = new Date()): Month
     const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
     const p: MonthPoint = {
       key: monthKey(d),
-      label: MONTH_LABELS[d.getMonth()],
+      label: MONTHS_SHORT[d.getMonth()],
       revenue: 0,
       billed: 0,
       outstanding: 0,
@@ -499,7 +409,7 @@ export function monthlySeries(db: DB, months = 8, now: Date = new Date()): Month
   // first completed date per patient, to tell returning from first-time visits
   const completedSorted = db.appointments
     .filter((a) => a.status === "Completed" && a.patientId)
-    .sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
+    .sort(byDateTime);
   const firstCompleted = new Map<ID, string>();
   for (const a of completedSorted) {
     if (a.patientId && !firstCompleted.has(a.patientId)) firstCompleted.set(a.patientId, a.date);
@@ -691,8 +601,6 @@ export function dermatologistLoad(
 
 /* ------------------------------------------------------------ schedules */
 
-const byDateTime = (a: Appointment, b: Appointment): number => (a.date + a.time).localeCompare(b.date + b.time);
-
 /** Scheduled/Confirmed appointments starting after now, soonest first. */
 export function upcomingAppointments(db: DB, limit = 6, now: Date = new Date()): Appointment[] {
   const nowMs = now.getTime();
@@ -706,11 +614,6 @@ export function upcomingAppointments(db: DB, limit = 6, now: Date = new Date()):
 export function todaysSchedule(db: DB, now: Date = new Date()): Appointment[] {
   const today = todayISO(now);
   return db.appointments.filter((a) => a.date === today).sort(byDateTime);
-}
-
-/** Appointments on a given date (every status), by time. */
-export function appointmentsOn(db: DB, dateISO: string): Appointment[] {
-  return db.appointments.filter((a) => a.date === dateISO).sort(byDateTime);
 }
 
 /* ------------------------------------------------------------ patients */
@@ -757,25 +660,20 @@ export interface SearchResults {
 }
 
 export function searchAll(db: DB, q: string, max = 5): SearchResults {
-  const needle = q.trim().toLowerCase();
-  if (!needle) return { leads: [], patients: [], appointments: [] };
-  const digits = needle.replace(/\D/g, "");
-  const phoneHit = (phone: string): boolean => digits.length >= 3 && phone.includes(digits);
-  const textHit = (...fields: Array<string | undefined>): boolean =>
-    fields.some((f) => f !== undefined && f.toLowerCase().includes(needle));
+  if (!q.trim()) return { leads: [], patients: [], appointments: [] };
 
   const leads: Lead[] = [];
   for (const l of db.leads) {
     if (leads.length >= max) break;
-    if (textHit(l.name, l.id, l.email, l.concern, l.websiteRef) || phoneHit(l.phone)) leads.push(l);
+    if (matchPerson(q, l.phone, [l.name, l.id, l.email, l.concern, l.websiteRef])) leads.push(l);
   }
   const patients: Patient[] = [];
   for (const p of db.patients) {
     if (patients.length >= max) break;
-    if (textHit(p.name, p.id, p.email, p.concern) || phoneHit(p.phone)) patients.push(p);
+    if (matchPerson(q, p.phone, [p.name, p.id, p.email, p.concern])) patients.push(p);
   }
   const appointments = db.appointments
-    .filter((a) => textHit(a.patientName, a.id, a.treatment, a.type) || phoneHit(a.phone))
+    .filter((a) => matchPerson(q, a.phone, [a.patientName, a.id, a.treatment, a.type]))
     .sort((a, b) => byDateTime(b, a))
     .slice(0, max);
   return { leads, patients, appointments };

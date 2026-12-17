@@ -1,10 +1,10 @@
 import { useMemo, useState, type DragEvent } from "react";
 import { CalendarClock, Inbox } from "lucide-react";
 import type { Lead, LeadStatus } from "@/types";
-import { Avatar } from "@/components/ui";
+import { Avatar, FloatingMenu } from "@/components/ui";
 import { LEAD_STATUS_TONE } from "@/lib/status";
 import { cn, formatDate, formatDateShort, timeAgo } from "@/lib/utils";
-import { FloatingMenu, LeadSourceBadge, leadMenuEntries } from "./LeadBits";
+import { LeadSourceBadge, leadMenuEntries } from "./LeadBits";
 import { TONE_DOT, genderShort, type LeadActions } from "./leadUtils";
 
 const COLUMN_LIMIT = 25;

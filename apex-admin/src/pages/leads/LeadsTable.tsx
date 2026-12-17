@@ -1,12 +1,11 @@
 import { motion } from "framer-motion";
-import { ChevronLeft, ChevronRight, MessageCircle, Phone } from "lucide-react";
+import { MessageCircle, Phone } from "lucide-react";
 import type { Lead } from "@/types";
-import { Avatar, Button, Card, Checkbox, LeadStatusBadge, Table, Td, Th, Tr } from "@/components/ui";
-import { cn, formatDate, formatDateShort, formatNumber, formatPhone, timeAgo } from "@/lib/utils";
-import { FloatingMenu, IconLink, LeadSourceBadge, leadMenuEntries } from "./LeadBits";
-import { telHref, whatsappHref, type LeadActions } from "./leadUtils";
-
-export const PAGE_SIZE = 20;
+import { Avatar, Card, Checkbox, LeadStatusBadge, Pagination, Table, Td, Th, Tr, FloatingMenu } from "@/components/ui";
+import { formatDate, formatDateShort, formatPhone, timeAgo } from "@/lib/utils";
+import { IconLink, LeadSourceBadge, leadMenuEntries } from "./LeadBits";
+import { leadWhatsappHref, type LeadActions } from "./leadUtils";
+import { telHref } from "@/lib/contact";
 
 interface ListProps {
   rows: Lead[];
@@ -106,7 +105,7 @@ export function LeadsTable({ rows, total, page, onPage, actions, clinicName, sel
                   <div className="flex items-center justify-end gap-0.5">
                     <div className="flex items-center gap-0.5 transition-opacity duration-150 lg:opacity-0 lg:group-hover:opacity-100 lg:focus-within:opacity-100">
                       <IconLink href={telHref(l.phone)} label={`Call ${l.name}`} icon={Phone} />
-                      <IconLink href={whatsappHref(l, clinicName)} label={`WhatsApp ${l.name}`} icon={MessageCircle} external />
+                      <IconLink href={leadWhatsappHref(l, clinicName)} label={`WhatsApp ${l.name}`} icon={MessageCircle} external />
                     </div>
                     <FloatingMenu label={`Actions for ${l.name}`} entries={leadMenuEntries(l, actions)} />
                   </div>
@@ -116,7 +115,7 @@ export function LeadsTable({ rows, total, page, onPage, actions, clinicName, sel
           })}
         </tbody>
       </Table>
-      <Pagination total={total} page={page} onPage={onPage} />
+      <Pagination total={total} page={page} onChange={onPage} className="border-t-0" />
     </Card>
   );
 }
@@ -164,7 +163,7 @@ export function LeadsCardList({ rows, total, page, onPage, actions, clinicName }
                   </span>
                   <div className="-mr-1.5 ml-auto flex items-center" onClick={(e) => e.stopPropagation()}>
                     <IconLink href={telHref(l.phone)} label={`Call ${l.name}`} icon={Phone} />
-                    <IconLink href={whatsappHref(l, clinicName)} label={`WhatsApp ${l.name}`} icon={MessageCircle} external />
+                    <IconLink href={leadWhatsappHref(l, clinicName)} label={`WhatsApp ${l.name}`} icon={MessageCircle} external />
                     <FloatingMenu label={`Actions for ${l.name}`} entries={leadMenuEntries(l, actions, { moveTo: true })} />
                   </div>
                 </div>
@@ -174,66 +173,8 @@ export function LeadsCardList({ rows, total, page, onPage, actions, clinicName }
         ))}
       </div>
       <Card className="mt-3 overflow-hidden">
-        <Pagination total={total} page={page} onPage={onPage} />
+        <Pagination total={total} page={page} onChange={onPage} className="border-t-0" />
       </Card>
     </div>
   );
-}
-
-/* --------------------------------------------------------- pagination */
-
-function Pagination({ total, page, onPage }: { total: number; page: number; onPage: (p: number) => void }) {
-  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
-  const from = total === 0 ? 0 : (page - 1) * PAGE_SIZE + 1;
-  const to = Math.min(total, page * PAGE_SIZE);
-  const nums = pageWindow(page, pages);
-  return (
-    <div className="flex items-center justify-between gap-3 px-5 py-3">
-      <p className="text-[12.5px] text-ink-500 tabular">
-        Showing <span className="font-medium text-ink-800">{from}–{to}</span> of{" "}
-        <span className="font-medium text-ink-800">{formatNumber(total)}</span>
-      </p>
-      {pages > 1 && (
-        <nav aria-label="Pagination" className="flex items-center gap-1">
-          <Button variant="ghost" size="icon-sm" icon={ChevronLeft} aria-label="Previous page" disabled={page <= 1} onClick={() => onPage(page - 1)} />
-          <div className="hidden items-center gap-0.5 sm:flex">
-            {nums.map((n, i) =>
-              n === null ? (
-                <span key={`gap-${i}`} className="px-1 text-[12.5px] text-ink-300">…</span>
-              ) : (
-                <button
-                  key={n}
-                  type="button"
-                  aria-current={n === page ? "page" : undefined}
-                  onClick={() => onPage(n)}
-                  className={cn(
-                    "h-8 min-w-8 rounded-lg px-2 text-[12.5px] font-medium tabular transition-colors",
-                    n === page ? "bg-ink-900/[0.06] text-ink-900" : "text-ink-500 hover:bg-ink-900/[0.04] hover:text-ink-900",
-                  )}
-                >
-                  {n}
-                </button>
-              ),
-            )}
-          </div>
-          <span className="px-1 text-[12.5px] text-ink-500 tabular sm:hidden">
-            {page} / {pages}
-          </span>
-          <Button variant="ghost" size="icon-sm" icon={ChevronRight} aria-label="Next page" disabled={page >= pages} onClick={() => onPage(page + 1)} />
-        </nav>
-      )}
-    </div>
-  );
-}
-
-function pageWindow(page: number, pages: number): Array<number | null> {
-  if (pages <= 7) return Array.from({ length: pages }, (_, i) => i + 1);
-  const out: Array<number | null> = [1];
-  const start = Math.max(2, page - 1);
-  const end = Math.min(pages - 1, page + 1);
-  if (start > 2) out.push(null);
-  for (let n = start; n <= end; n++) out.push(n);
-  if (end < pages - 1) out.push(null);
-  out.push(pages);
-  return out;
 }

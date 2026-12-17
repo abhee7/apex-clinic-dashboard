@@ -1,12 +1,13 @@
 import { useMemo, type ReactNode } from "react";
 import { CalendarOff } from "lucide-react";
 import type { Appointment, Dermatologist, ID } from "@/types";
-import { addDaysISO, clinicHoursFor, toDate, todayISO } from "@/data/selectors";
+import { clinicHoursFor } from "@/data/selectors";
 import { Button, EmptyState } from "@/components/ui";
 import { TONE_CLASSES } from "@/lib/status";
 import { cn, formatTime12 } from "@/lib/utils";
-import { WEEKDAYS_SHORT, isSunday, monthGridDates, sameMonth, weekDates } from "@/features/appointments/schedule";
+import { isSunday, monthGridDates, sameMonth, weekDates } from "@/features/appointments/schedule";
 import { TimeGrid, type GridColumn, type MoveTarget } from "./TimeGrid";
+import { addDaysISO, toDate, todayISO, WEEKDAYS_SHORT } from "@/lib/dates";
 
 export function groupByDate(list: readonly Appointment[]): Map<string, Appointment[]> {
   const map = new Map<string, Appointment[]>();

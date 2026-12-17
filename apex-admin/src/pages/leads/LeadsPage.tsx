@@ -1,18 +1,17 @@
-﻿import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { Download, Globe, Inbox, Plus, SearchX } from "lucide-react";
 import { LEAD_STATUSES, type Lead, type LeadStatus, type NewAppointment } from "@/types";
 import { useData } from "@/data/store";
 import { AppointmentFormModal } from "@/features/appointments/AppointmentFormModal";
-import { Button, Card, ConfirmDialog, EmptyState, PageHeader, Skeleton, SkeletonTable, useToast } from "@/components/ui";
-import { useDebounced, useMediaQuery, usePersistentState, useSimulatedLoading } from "@/lib/hooks";
-import { toISODate } from "@/lib/utils";
+import { Button, Card, ConfirmDialog, EmptyState, PageHeader, PAGE_SIZE, Skeleton, SkeletonTable, useToast } from "@/components/ui";
+import { useDebounced, useDeepLink, useMediaQuery, usePersistentState, useSimulatedLoading } from "@/lib/hooks";
 import { BulkBar } from "./BulkBar";
 import { LeadDetailPanel } from "./LeadDetailPanel";
 import { LeadFilters } from "./LeadFilters";
 import { LeadFormModal } from "./LeadFormModal";
 import { LeadsKanban } from "./LeadsKanban";
-import { LeadsCardList, LeadsTable, PAGE_SIZE } from "./LeadsTable";
+import { LeadsCardList, LeadsTable } from "./LeadsTable";
 import { PipelineStrip, PipelineStripSkeleton } from "./PipelineStrip";
 import {
   EMPTY_FILTERS,
@@ -25,6 +24,7 @@ import {
   type SortKey,
   type ViewMode,
 } from "./leadUtils";
+import { todayISO } from "@/lib/dates";
 
 interface Overlay<T> {
   open: boolean;
@@ -40,23 +40,7 @@ export default function LeadsPage() {
   const clinicName = db.settings.clinicName || "APEX Speciality Clinic";
 
   /* ---------------------------------------------------------- URL state */
-  const [params, setParams] = useSearchParams();
-  const urlId = params.get("id");
-  const isNew = params.get("new") === "1";
-  const setParam = useCallback(
-    (key: string, value: string | null) => {
-      setParams(
-        (prev) => {
-          const next = new URLSearchParams(prev);
-          if (value === null) next.delete(key);
-          else next.set(key, value);
-          return next;
-        },
-        { replace: true },
-      );
-    },
-    [setParams],
-  );
+  const { id: urlId, isNew, set: setParam } = useDeepLink();
 
   /* ------------------------------------------------------- list state */
   const [view, setView] = usePersistentState<ViewMode>("apex.crm.leads.view", "table");
@@ -182,7 +166,7 @@ export default function LeadsPage() {
 
   const runExport = () => {
     exportLeadsCSV(filtered);
-    toast({ title: `Exported ${filtered.length} ${filtered.length === 1 ? "lead" : "leads"}`, description: `apex-leads-${toISODate(new Date())}.csv` });
+    toast({ title: `Exported ${filtered.length} ${filtered.length === 1 ? "lead" : "leads"}`, description: `apex-leads-${todayISO()}.csv` });
   };
 
   const clearAll = () => {
@@ -249,7 +233,7 @@ export default function LeadsPage() {
   const scheduleLead = schedule.value;
   const scheduleInitial = useMemo<Partial<NewAppointment> | undefined>(() => {
     if (!scheduleLead) return undefined;
-    const today = toISODate(new Date());
+    const today = todayISO();
     return {
       leadId: scheduleLead.id,
       patientId: scheduleLead.patientId,

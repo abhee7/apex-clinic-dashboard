@@ -6,7 +6,7 @@ import { Button, Card, CardHeader } from "@/components/ui";
 import { leadFunnel } from "@/data/selectors";
 import type { DB } from "@/types";
 import { cn, formatNumber } from "@/lib/utils";
-import { Figure, pctText, sharePct } from "./chartKit";
+import { Figure, pctText, sharePct } from "@/components/charts/chartKit";
 
 /* Teal ramp, light → deep, as the funnel narrows. */
 const STAGE_FILL = [

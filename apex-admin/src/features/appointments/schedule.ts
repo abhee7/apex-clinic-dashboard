@@ -3,8 +3,9 @@
    Pure functions only (no React). Dates are local "YYYY-MM-DD".
    ===================================================================== */
 import { SERVICE_PRICE, type Appointment, type AppointmentType, type Dermatologist, type ID, type Service, type Tone } from "@/types";
-import { addDaysISO, clinicHoursFor, findConflictIn, minutesToTime, timeToMinutes, toDate, todayISO } from "@/data/selectors";
+import { clinicHoursFor, findConflictIn } from "@/data/selectors";
 import { formatTime12 } from "@/lib/utils";
+import { addDaysISO, minutesToTime, MONTHS_LONG, MONTHS_SHORT, startOfWeekISO, timeToMinutes, toDate, todayISO, WEEKDAYS_LONG } from "@/lib/dates";
 
 export type CalendarView = "day" | "week" | "month" | "list";
 export const CALENDAR_VIEWS: readonly CalendarView[] = ["day", "week", "month", "list"];
@@ -16,17 +17,7 @@ export const DURATION_OPTIONS = [15, 30, 45, 60, 90] as const;
 export const GRID_START = 11 * 60;
 export const GRID_END = 21 * 60;
 
-const WEEKDAYS_LONG = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"] as const;
-export const WEEKDAYS_SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
-const MONTHS_LONG = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"] as const;
-export const MONTHS_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const;
-
 /* ------------------------------------------------------------ calendar */
-
-export function startOfWeekISO(iso: string): string {
-  const offset = (toDate(iso).getDay() + 6) % 7; // Monday-first
-  return addDaysISO(iso, -offset);
-}
 
 /** Mon … Sun of the week containing `iso`. */
 export function weekDates(iso: string): string[] {
@@ -290,10 +281,4 @@ export function layoutLanes(items: readonly Appointment[]): Map<ID, LaneInfo> {
 
 export function dermTone(derms: readonly Dermatologist[], id: ID | undefined): Tone {
   return derms.find((d) => d.id === id)?.tone ?? "teal";
-}
-
-/** "Dr Kavya Menon" → "Dr Kavya" */
-export function shortDermName(name: string): string {
-  const parts = name.split(/\s+/);
-  return parts.length > 2 ? parts.slice(0, 2).join(" ") : name;
 }

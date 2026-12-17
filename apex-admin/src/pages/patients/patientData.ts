@@ -1,5 +1,7 @@
 import { SERVICE_CATEGORY, type Appointment, type DB, type ID, type Patient, type ServiceCategory } from "@/types";
-import { billedOf, monthlySeries, outstandingOf, pctChange, toDateTime, todayISO } from "@/data/selectors";
+import { billedOf, monthlySeries, outstandingOf, pctChange } from "@/data/selectors";
+import { isoToLocalDate, toDateTime, todayISO } from "@/lib/dates";
+import { matchPerson } from "@/lib/utils";
 
 /** One directory row: a patient plus the derived numbers the table needs (single pass over db). */
 export interface PatientRow {
@@ -88,11 +90,7 @@ export function sortRows(rows: PatientRow[], sort: PatientSort): PatientRow[] {
 }
 
 export function matchesQuery(p: Patient, q: string): boolean {
-  const needle = q.trim().toLowerCase();
-  if (!needle) return true;
-  const digits = needle.replace(/\D/g, "");
-  if (digits.length >= 3 && p.phone.includes(digits)) return true;
-  return [p.name, p.id, p.email].some((f) => f !== undefined && f.toLowerCase().includes(needle));
+  return matchPerson(q, p.phone, [p.name, p.id, p.email]);
 }
 
 /* ---------------------------------------------------------- summary strip */
@@ -120,13 +118,13 @@ export function patientSummary(db: DB, rows: PatientRow[], now: Date = new Date(
   let newThisMonth = 0;
   let newPrev = 0;
   for (const p of db.patients) {
-    const d = todayISO(new Date(p.registeredAt));
+    const d = isoToLocalDate(p.registeredAt);
     if (d >= monthStart && d <= today) newThisMonth++;
     else if (d >= prevStart && d <= prevEnd) newPrev++;
   }
 
   // cumulative registered patients at the end of each month in the series
-  const regDates = db.patients.map((p) => todayISO(new Date(p.registeredAt)));
+  const regDates = db.patients.map((p) => isoToLocalDate(p.registeredAt));
   const totalSpark = series.map((m) => regDates.filter((d) => d.slice(0, 7) <= m.key).length);
   const monthAgo = todayISO(new Date(now.getTime() - 30 * 86_400_000));
   const totalPrev = regDates.filter((d) => d <= monthAgo).length;

@@ -5,7 +5,7 @@ import type { LeadSource } from "@/types";
 import { CHART } from "@/lib/status";
 import { useMediaQuery } from "@/lib/hooks";
 import { cn, formatNumber } from "@/lib/utils";
-import { ANIM_MS, AXIS, BAR_CURSOR, GRID, ShareBar, fmtCount, pctText, sharePct } from "@/pages/overview/chartKit";
+import { ANIM_MS, AXIS, BAR_CURSOR, GRID, ShareBar, fmtCount, pctText, sharePct } from "@/components/charts/chartKit";
 
 type Row = { source: LeadSource; count: number; converted: number };
 

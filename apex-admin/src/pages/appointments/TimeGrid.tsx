@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { CheckCircle2, Plus, UserX } from "lucide-react";
 import type { Appointment, Dermatologist, ID } from "@/types";
-import { clinicHoursFor, findConflictIn, minutesToTime, timeToMinutes, todayISO } from "@/data/selectors";
+import { clinicHoursFor, findConflictIn } from "@/data/selectors";
 import { TONE_CLASSES } from "@/lib/status";
 import { clamp, cn, formatTime12 } from "@/lib/utils";
 import {
@@ -15,6 +15,7 @@ import {
   nowMinutes,
   type LaneInfo,
 } from "@/features/appointments/schedule";
+import { minutesToTime, timeToMinutes, todayISO } from "@/lib/dates";
 
 /* =====================================================================
    Shared time grid for Week (one column per day) and Day (one column per

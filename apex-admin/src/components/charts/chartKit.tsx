@@ -3,7 +3,8 @@ import type { ReactNode } from "react";
 import { motion } from "framer-motion";
 import { ChartTooltip } from "@/components/ui";
 import { CHART } from "@/lib/status";
-import { cn, formatINR, formatNumber } from "@/lib/utils";
+import { cn, formatNumber } from "@/lib/utils";
+import { MONTHS_SHORT } from "@/lib/dates";
 
 export const ANIM_MS = 900;
 
@@ -18,12 +19,10 @@ export const BAR_CURSOR = { fill: "rgb(15 23 42 / 0.035)", radius: 6 } as const;
 /** Hairline cursor for line/area charts. */
 export const LINE_CURSOR = { stroke: "rgb(15 23 42 / 0.12)", strokeWidth: 1, strokeDasharray: "3 3" } as const;
 
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const;
-
 /** "2026-11" → "Nov" (or "Nov 2026" when long). */
 export function monthName(key: string | number, long = false): string {
   const [y, m] = String(key).split("-").map(Number);
-  const name = MONTHS[(m || 1) - 1] ?? String(key);
+  const name = MONTHS_SHORT[(m || 1) - 1] ?? String(key);
   return long ? `${name} ${y}` : name;
 }
 
@@ -31,7 +30,6 @@ export function monthName(key: string | number, long = false): string {
 export const monthLabel = (l: string | number): string => monthName(l, true);
 
 export const fmtCount = (v: number): string => formatNumber(v);
-export const fmtINR = (v: number): string => formatINR(v);
 
 export function sharePct(part: number, total: number): number {
   return total > 0 ? (part / total) * 100 : 0;

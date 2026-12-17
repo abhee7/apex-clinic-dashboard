@@ -1,4 +1,4 @@
-﻿import { useCallback, useState, type ReactNode } from "react";
+import { useCallback, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   ArrowDownAZ,
@@ -21,7 +21,7 @@ import { LEAD_SOURCES, LEAD_STATUSES, SERVICES, type Lead, type LeadSource, type
 import { Checkbox, Input, Menu, SearchInput, Segmented } from "@/components/ui";
 import { LEAD_STATUS_TONE, SOURCE_TONE } from "@/lib/status";
 import { useDismiss } from "@/lib/hooks";
-import { cn, formatDateShort, toISODate } from "@/lib/utils";
+import { cn, formatDateShort } from "@/lib/utils";
 import {
   DATE_PRESET_LABEL,
   EMPTY_FILTERS,
@@ -33,6 +33,7 @@ import {
   type SortKey,
   type ViewMode,
 } from "./leadUtils";
+import { todayISO } from "@/lib/dates";
 
 /* ------------------------------------------------------ popover chip */
 
@@ -181,7 +182,7 @@ export function LeadFilters({
     : filters.date === "custom"
       ? `${filters.from ? formatDateShort(filters.from) : "…"} – ${filters.to ? formatDateShort(filters.to) : "…"}`
       : DATE_PRESET_LABEL[filters.date];
-  const today = toISODate(new Date());
+  const today = todayISO();
 
   return (
     <div className="mb-4 flex flex-col gap-3 lg:flex-row lg:items-center">

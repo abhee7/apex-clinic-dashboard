@@ -3,7 +3,7 @@ import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from "recharts";
 import type { LucideIcon } from "lucide-react";
 import { Card, CardHeader } from "@/components/ui";
 import { cn } from "@/lib/utils";
-import { ANIM_MS, ChartEmpty, DonutCentre, PieTooltip, pctText, sharePct } from "@/pages/overview/chartKit";
+import { ANIM_MS, ChartEmpty, DonutCentre, PieTooltip, pctText, sharePct } from "@/components/charts/chartKit";
 
 export interface DonutSlice {
   name: string;

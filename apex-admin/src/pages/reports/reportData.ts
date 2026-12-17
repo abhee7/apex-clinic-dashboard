@@ -1,19 +1,17 @@
 /* Period-scoped report metrics, derived locally from the shared selectors. */
 import {
-  daysBetween,
   dermatologistLoad,
-  isoToLocalDate,
   leadsBySource,
   monthlySeries,
   outstandingOf,
   paymentMethodSplit,
   pctChange,
-  todayISO,
   treatmentDistribution,
   type MonthPoint,
   type TreatmentStat,
 } from "@/data/selectors";
 import type { DB, Dermatologist, LeadSource, PaymentMethod } from "@/types";
+import { daysBetween, isoToLocalDate, todayISO } from "@/lib/dates";
 
 export type PeriodKey = "3M" | "6M" | "12M";
 export const PERIODS: { value: PeriodKey; label: string }[] = [

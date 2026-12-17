@@ -1,5 +1,6 @@
 import type { DB, Payment, PaymentStatus } from "@/types";
-import { addDaysISO, billedOf, getKpis, monthlySeries, outstandingOf, pctChange, todayISO, type Kpi, type MonthPoint } from "@/data/selectors";
+import { billedOf, getKpis, monthlySeries, outstandingOf, pctChange, type Kpi, type MonthPoint } from "@/data/selectors";
+import { addDaysISO, todayISO } from "@/lib/dates";
 
 const DAY_MS = 86_400_000;
 

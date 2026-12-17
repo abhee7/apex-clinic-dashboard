@@ -5,7 +5,7 @@ import { Card, CardHeader, ChartTooltip, Legend } from "@/components/ui";
 import type { MonthPoint } from "@/data/selectors";
 import { CHART } from "@/lib/status";
 import { cn, formatNumber } from "@/lib/utils";
-import { ANIM_MS, AXIS, BAR_CURSOR, ChartEmpty, Figure, GRID, fmtCount, monthLabel, monthName, pctText, sharePct } from "./chartKit";
+import { ANIM_MS, AXIS, BAR_CURSOR, ChartEmpty, Figure, GRID, fmtCount, monthLabel, monthName, pctText, sharePct } from "@/components/charts/chartKit";
 
 export function ConsultationsChart({ series, className }: { series: MonthPoint[]; className?: string }) {
   const data = useMemo(() => series.slice(-6), [series]);

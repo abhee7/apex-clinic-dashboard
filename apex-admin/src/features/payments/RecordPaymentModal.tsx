@@ -4,13 +4,14 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { CreditCard } from "lucide-react";
 import { useData } from "@/data/store";
-import { appointmentById, isValidISODate, todayISO } from "@/data/selectors";
+import { PatientSelect } from "@/features/appointments/PatientPicker";
+import { appointmentById } from "@/data/selectors";
 import { Button, Field, Input, Modal, PaymentStatusBadge, Select, useToast } from "@/components/ui";
 import { cn, formatDate, formatINR } from "@/lib/utils";
 import { PAYMENT_METHODS, SERVICE_PRICE, SERVICES, type ID, type Payment, type Service } from "@/types";
 import { MethodPicker } from "./MethodPicker";
-import { PatientPicker } from "./PatientPicker";
 import { derivedStatus } from "./paymentStats";
+import { byDateTime, isValidISODate, todayISO } from "@/lib/dates";
 
 const wholeRupees = /^\d+$/;
 
@@ -100,7 +101,7 @@ export function RecordPaymentModal({
     const linked = new Set(db.payments.map((p) => p.appointmentId).filter(Boolean));
     return db.appointments
       .filter((a) => a.patientId === patientId && ((a.status === "Completed" && !linked.has(a.id)) || a.id === initial?.appointmentId))
-      .sort((a, b) => (b.date + b.time).localeCompare(a.date + a.time));
+      .sort((a, b) => byDateTime(b, a));
   }, [db.appointments, db.payments, patientId, initial?.appointmentId]);
 
   const setAmount = (v: string) => {
@@ -164,9 +165,9 @@ export function RecordPaymentModal({
               control={control}
               name="patientId"
               render={({ field }) => (
-                <PatientPicker
+                <PatientSelect
                   id={id}
-                  patients={db.patients}
+                  db={db}
                   value={field.value}
                   invalid={Boolean(errors.patientId)}
                   onChange={(pid) => {

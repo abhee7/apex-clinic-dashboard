@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import { CalendarPlus, CalendarSearch, FilterX } from "lucide-react";
 import type { Appointment, ID, NewAppointment } from "@/types";
 import { useData } from "@/data/store";
-import { appointmentById, isValidISODate, leadById, patientById, todayISO } from "@/data/selectors";
+import { appointmentById, leadById, patientById } from "@/data/selectors";
 import { Button, Card, ConfirmDialog, EmptyState, PageHeader, Skeleton, useToast } from "@/components/ui";
 import { useDeepLink, useMediaQuery, usePersistentState, useSimulatedLoading } from "@/lib/hooks";
 import { formatWeekday } from "@/lib/utils";
@@ -24,6 +24,7 @@ import { CalendarRail } from "./CalendarRail";
 import { CalendarToolbar, matchesStatus, type StatusFilter } from "./CalendarToolbar";
 import { DayView, MonthView, WeekView, nextMonday } from "./CalendarViews";
 import type { MoveTarget } from "./TimeGrid";
+import { isValidISODate, todayISO } from "@/lib/dates";
 
 const MOBILE_QUERY = "(max-width: 767px)";
 

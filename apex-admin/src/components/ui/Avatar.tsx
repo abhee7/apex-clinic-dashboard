@@ -35,20 +35,3 @@ export function Avatar({ name, size = "md", className }: { name: string; size?: 
     </span>
   );
 }
-
-export function AvatarStack({ names, max = 4, size = "xs" }: { names: string[]; max?: number; size?: keyof typeof sizes }) {
-  const shown = names.slice(0, max);
-  const rest = names.length - shown.length;
-  return (
-    <div className="flex -space-x-1.5">
-      {shown.map((n) => (
-        <Avatar key={n} name={n} size={size} />
-      ))}
-      {rest > 0 && (
-        <span className={cn("inline-grid place-items-center rounded-full bg-muted font-semibold text-ink-500 ring-2 ring-white", sizes[size])}>
-          +{rest}
-        </span>
-      )}
-    </div>
-  );
-}

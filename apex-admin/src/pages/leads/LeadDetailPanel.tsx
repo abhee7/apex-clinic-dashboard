@@ -23,11 +23,13 @@ import {
 import type { Lead } from "@/types";
 import { useData } from "@/data/store";
 import { dermatologistById } from "@/data/selectors";
-import { AppointmentStatusBadge, Avatar, Badge, Button, DetailList, LeadStatusBadge, SlideOver } from "@/components/ui";
-import { formatDate, formatPhone, formatTime12, formatWeekday, parseISODate, timeAgo } from "@/lib/utils";
-import { ActionLink, FloatingMenu, LeadSourceBadge, statusEntries } from "./LeadBits";
+import { AppointmentStatusBadge, Avatar, Badge, Button, DetailList, LeadStatusBadge, SlideOver, FloatingMenu } from "@/components/ui";
+import { formatDate, formatPhone, formatTime12, formatWeekday, timeAgo } from "@/lib/utils";
+import { ActionLink, LeadSourceBadge, statusEntries } from "./LeadBits";
 import { LeadActivity } from "./LeadActivity";
-import { telHref, whatsappHref, type LeadActions } from "./leadUtils";
+import { leadWhatsappHref, type LeadActions } from "./leadUtils";
+import { mailtoHref, telHref } from "@/lib/contact";
+import { byDateTime, toDate } from "@/lib/dates";
 
 function Section({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
   return (
@@ -136,7 +138,7 @@ function PanelBody({ lead, actions, clinicName }: { lead: Lead; actions: LeadAct
     () =>
       db.appointments
         .filter((a) => a.leadId === lead.id || (lead.patientId !== undefined && a.patientId === lead.patientId))
-        .sort((a, b) => (b.date + b.time).localeCompare(a.date + a.time)),
+        .sort((a, b) => byDateTime(b, a)),
     [db.appointments, lead.id, lead.patientId],
   );
 
@@ -146,7 +148,7 @@ function PanelBody({ lead, actions, clinicName }: { lead: Lead; actions: LeadAct
     { label: "Age", icon: UserRound, value: lead.age ? `${lead.age} years` : undefined },
     { label: "Gender", icon: Users, value: lead.gender },
     { label: "Concern", icon: Stethoscope, value: <span title={lead.concern}>{lead.concern}</span> },
-    { label: "Preferred date", icon: CalendarDays, value: lead.preferredDate ? formatWeekday(lead.preferredDate) + ` ${parseISODate(lead.preferredDate).getFullYear()}` : undefined },
+    { label: "Preferred date", icon: CalendarDays, value: lead.preferredDate ? formatWeekday(lead.preferredDate) + ` ${toDate(lead.preferredDate).getFullYear()}` : undefined },
     { label: "Preferred time", icon: Clock, value: lead.preferredTime },
     { label: "Source", icon: Radio, value: lead.source },
     { label: "Created", icon: CalendarPlus, value: formatDate(lead.createdAt) },
@@ -165,10 +167,10 @@ function PanelBody({ lead, actions, clinicName }: { lead: Lead; actions: LeadAct
         <ActionLink href={telHref(lead.phone)} icon={Phone}>
           Call
         </ActionLink>
-        <ActionLink href={whatsappHref(lead, clinicName)} icon={MessageCircle} external>
+        <ActionLink href={leadWhatsappHref(lead, clinicName)} icon={MessageCircle} external>
           WhatsApp
         </ActionLink>
-        <ActionLink href={lead.email ? `mailto:${lead.email.split("@").map(encodeURIComponent).join("@")}` : undefined} icon={Mail} disabled={!lead.email} title={lead.email ? undefined : "No email on file"}>
+        <ActionLink href={lead.email ? mailtoHref(lead.email) : undefined} icon={Mail} disabled={!lead.email} title={lead.email ? undefined : "No email on file"}>
           Email
         </ActionLink>
         <Button variant="secondary" size="sm" icon={CalendarPlus} onClick={() => actions.schedule(lead)}>
@@ -223,7 +225,7 @@ function PanelBody({ lead, actions, clinicName }: { lead: Lead; actions: LeadAct
         ) : (
           <ul className="divide-y divide-line overflow-hidden rounded-xl ring-1 ring-inset ring-line">
             {appointments.map((a) => {
-              const d = parseISODate(a.date);
+              const d = toDate(a.date);
               const derm = dermatologistById(db, a.dermatologistId);
               return (
                 <li key={a.id}>

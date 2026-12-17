@@ -4,7 +4,7 @@ import { Card, CardHeader, EmptyState } from "@/components/ui";
 import type { Dermatologist, Tone } from "@/types";
 import { CHART, TONE_CLASSES } from "@/lib/status";
 import { cn, formatINR, formatNumber } from "@/lib/utils";
-import { ShareBar, pctText, sharePct } from "@/pages/overview/chartKit";
+import { ShareBar, pctText, sharePct } from "@/components/charts/chartKit";
 
 type Row = { dermatologist: Dermatologist; appointments: number; revenue: number };
 

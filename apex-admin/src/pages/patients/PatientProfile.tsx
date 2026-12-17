@@ -20,7 +20,7 @@ import {
   Wallet,
 } from "lucide-react";
 import { useData } from "@/data/store";
-import { dermatologistById, getPatientStats, outstandingOf, toDateTime } from "@/data/selectors";
+import { dermatologistById, getPatientStats, outstandingOf } from "@/data/selectors";
 import { AppointmentFormModal } from "@/features/appointments/AppointmentFormModal";
 import {
   AppointmentStatusBadge,
@@ -37,13 +37,15 @@ import {
   Textarea,
   useToast,
 } from "@/components/ui";
+import { telHref, whatsappHref } from "@/lib/contact";
 import { CATEGORY_TONE, TONE_CLASSES } from "@/lib/status";
 import { cn, formatDate, formatINR, formatPhone, formatTime12, formatWeekday, pluralize, timeAgo } from "@/lib/utils";
 import { SERVICE_CATEGORY, SERVICE_PRICE, type Appointment, type DB, type Patient, type Payment } from "@/types";
-import { CollectModal } from "../payments/CollectModal";
-import { InvoiceModal } from "../payments/InvoiceModal";
-import { RecordPaymentModal } from "../payments/RecordPaymentModal";
+import { CollectModal } from "@/features/payments/CollectModal";
+import { InvoiceModal } from "@/features/payments/InvoiceModal";
+import { RecordPaymentModal } from "@/features/payments/RecordPaymentModal";
 import { ageGender } from "./patientData";
+import { toDateTime } from "@/lib/dates";
 
 type Tab = "overview" | "appointments" | "payments";
 
@@ -188,7 +190,6 @@ function ProfileBody({
   onOpenAppointment: (a: Appointment) => void;
 }) {
   const [tab, setTab] = useState<Tab>("overview");
-  const phoneIntl = `91${patient.phone}`;
 
   const kpis = [
     { label: "Total visits", value: String(stats.visits) },
@@ -208,14 +209,14 @@ function ProfileBody({
           Record payment
         </Button>
         <div className="flex items-center gap-1 sm:ml-auto">
-          <Button variant="ghost" size="icon-sm" icon={Phone} aria-label={`Call ${patient.name}`} title="Call" onClick={() => (window.location.href = `tel:+${phoneIntl}`)} />
+          <Button variant="ghost" size="icon-sm" icon={Phone} aria-label={`Call ${patient.name}`} title="Call" onClick={() => (window.location.href = telHref(patient.phone))} />
           <Button
             variant="ghost"
             size="icon-sm"
             icon={MessageCircle}
             aria-label={`WhatsApp ${patient.name}`}
             title="WhatsApp"
-            onClick={() => window.open(`https://wa.me/${phoneIntl}`, "_blank", "noopener,noreferrer")}
+            onClick={() => window.open(whatsappHref(patient.phone), "_blank", "noopener,noreferrer")}
           />
           <Button variant="ghost" size="icon-sm" icon={Pencil} aria-label="Edit patient" title="Edit" onClick={onEdit} />
           <Button variant="ghost" size="icon-sm" icon={Trash2} aria-label="Delete patient" title="Delete" onClick={onDelete} className="hover:bg-rose-50 hover:text-rose-600" />

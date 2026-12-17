@@ -1,4 +1,5 @@
 import { clsx, type ClassValue } from "clsx";
+import { toDate } from "./dates";
 
 export function cn(...inputs: ClassValue[]) {
   return clsx(inputs);
@@ -39,6 +40,18 @@ export function formatPhone(phone: string) {
   return `+91 ${d.slice(0, 5)} ${d.slice(5)}`;
 }
 
+/**
+ * Search match for a person-like record: `query` (case-insensitive) in any of `fields`, or 3+ typed
+ * digits inside the 10-digit `phone` (also with the "91" country code). An empty query matches everything.
+ */
+export function matchPerson(query: string, phone: string | undefined, fields: ReadonlyArray<string | undefined>): boolean {
+  const q = query.trim().toLowerCase();
+  if (!q) return true;
+  const digits = q.replace(/\D/g, "");
+  if (phone && digits.length >= 3 && (phone.includes(digits) || `91${phone}`.includes(digits))) return true;
+  return fields.some((f) => f !== undefined && f.toLowerCase().includes(q));
+}
+
 export function initials(name: string) {
   const parts = (name || "").replace(/^Dr\.?\s+/i, "").trim().split(/\s+/).filter(Boolean);
   if (!parts.length) return "?";
@@ -56,18 +69,9 @@ export function hashString(s: string) {
   return Math.abs(h);
 }
 
-/** Local "YYYY-MM-DD" (never via toISOString, which shifts days in IST). */
-export function toISODate(d: Date) {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
-}
-
-/** Parse "YYYY-MM-DD" as a local date. */
-export function parseISODate(s: string) {
-  const [y, m, d] = s.split("-").map(Number);
-  return new Date(y, (m || 1) - 1, d || 1);
+/** Plain object (not null, not an array): for validating parsed JSON. */
+export function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
 /** "14:30" → "2:30 PM" */
@@ -103,7 +107,7 @@ export function formatWeekday(value: string | Date) {
 }
 function toDateValue(value: string | Date) {
   if (value instanceof Date) return value;
-  return /^\d{4}-\d{2}-\d{2}$/.test(value) ? parseISODate(value) : new Date(value);
+  return /^\d{4}-\d{2}-\d{2}$/.test(value) ? toDate(value) : new Date(value);
 }
 
 /** "just now", "12m ago", "3h ago", "2d ago", else date */

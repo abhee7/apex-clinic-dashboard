@@ -3,8 +3,8 @@ import { Sparkles } from "lucide-react";
 import { Card, CardHeader, ChartTooltip } from "@/components/ui";
 import type { TreatmentStat } from "@/data/selectors";
 import { CHART } from "@/lib/status";
-import { cn, formatINRCompact } from "@/lib/utils";
-import { ANIM_MS, AXIS, BAR_CURSOR, ChartEmpty, fmtINR } from "@/pages/overview/chartKit";
+import { cn, formatINRCompact, formatINR } from "@/lib/utils";
+import { ANIM_MS, AXIS, BAR_CURSOR, ChartEmpty } from "@/components/charts/chartKit";
 
 /** Shorten long service names for the axis; full name stays in the tooltip. */
 function shortName(s: string): string {
@@ -37,7 +37,7 @@ export function RevenueByTreatment({ treatments, className }: { treatments: Trea
                 <YAxis type="category" dataKey="short" {...AXIS} width={132} interval={0} />
                 <Tooltip
                   cursor={BAR_CURSOR}
-                  content={<ChartTooltip format={fmtINR} labelFormat={(l) => rows.find((r) => r.short === l)?.name ?? String(l)} />}
+                  content={<ChartTooltip format={formatINR} labelFormat={(l) => rows.find((r) => r.short === l)?.name ?? String(l)} />}
                 />
                 <Bar dataKey="revenue" name="Collected" radius={[0, 6, 6, 0]} maxBarSize={18} animationDuration={ANIM_MS}>
                   {rows.map((r, i) => (

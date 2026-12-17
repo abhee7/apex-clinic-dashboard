@@ -6,14 +6,14 @@ import { useData } from "@/data/store";
 import { useOverlay } from "@/components/ui";
 import { useAuth } from "@/auth";
 import { cn } from "@/lib/utils";
-import { toISODate } from "@/lib/utils";
 import { LogoLockup, LogoMark } from "./Logo";
 import { NAV_INSIGHTS, NAV_MAIN, NAV_SYSTEM, type NavItem } from "./nav";
+import { todayISO } from "@/lib/dates";
 
 function useBadges() {
   const { db } = useData();
   return useMemo(() => {
-    const today = toISODate(new Date());
+    const today = todayISO();
     return {
       newLeads: db.leads.filter((l) => l.status === "New").length,
       todayAppointments: db.appointments.filter((a) => a.date === today && a.status !== "Cancelled" && a.status !== "No-show").length,

@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight, Clock3, Sparkles } from "lucide-react";
 import type { Appointment, DB } from "@/types";
-import { clinicHoursFor, isActiveAppointment, toDate, todayISO, todaysSchedule, upcomingAppointments, timeToMinutes } from "@/data/selectors";
+import { clinicHoursFor, isActiveAppointment, todaysSchedule, upcomingAppointments } from "@/data/selectors";
 import { Avatar, Button, Card, CardHeader } from "@/components/ui";
 import { TONE_CLASSES } from "@/lib/status";
 import { cn, formatINR, formatTime12, formatWeekday } from "@/lib/utils";
-import { MONTHS_SHORT, monthGridDates, sameMonth, startOfWeekISO, type CalendarView } from "@/features/appointments/schedule";
+import { monthGridDates, sameMonth, type CalendarView } from "@/features/appointments/schedule";
+import { toDate, todayISO, timeToMinutes, MONTHS_SHORT, startOfWeekISO } from "@/lib/dates";
 
 /* ---------------------------------------------------------- mini month */
 
