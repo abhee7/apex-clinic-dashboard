@@ -121,6 +121,8 @@ const RAISED_HINTS = new Set([
   "package_expired",
   "package_exhausted",
   "package_patient_mismatch",
+  "package_in_use",
+  "price_required",
   "stock_negative",
   "batch_required",
   "not_found",

@@ -219,22 +219,31 @@ set search_path = ''
 as $$
 declare
   pp record;
+  v_link_changed boolean;
 begin
   if new.patient_package_id is null then
     return new;
   end if;
-  if tg_op = 'UPDATE' and new.patient_package_id is not distinct from old.patient_package_id then
+  v_link_changed := tg_op = 'INSERT' or new.patient_package_id is distinct from old.patient_package_id;
+  -- re-validated on reschedule too: the visit must fall within the package validity
+  if not v_link_changed and new.starts_at is not distinct from old.starts_at then
     return new;
   end if;
-  if tg_op = 'UPDATE' and old.status in ('completed', 'cancelled', 'rejected', 'no_show') then
+  if tg_op = 'UPDATE' and v_link_changed and old.status in ('completed', 'cancelled', 'rejected', 'no_show') then
     raise exception 'The package of a closed appointment cannot be changed' using errcode = '23514';
   end if;
-  select p.patient_id, p.status into pp from public.patient_packages p where p.id = new.patient_package_id;
-  if not found or pp.patient_id is distinct from new.patient_id then
+  select p.patient_id, p.status, p.expires_on into pp from public.patient_packages p where p.id = new.patient_package_id;
+  if v_link_changed and (not found or pp.patient_id is distinct from new.patient_id) then
     raise exception 'The package belongs to a different patient' using errcode = '23514', hint = 'package_patient_mismatch';
   end if;
-  if pp.status <> 'active' then
+  if v_link_changed and pp.status <> 'active' then
     raise exception 'This package is % and cannot be used', pp.status using errcode = '23514', hint = 'package_not_active';
+  end if;
+  -- otherwise completing the visit would fail later (package_sessions refuses
+  -- sessions after expiry) and block the dermatologist
+  if pp.expires_on is not null and (new.starts_at at time zone 'Asia/Kolkata')::date > pp.expires_on then
+    raise exception 'This package expires on %, before this appointment', to_char(pp.expires_on, 'DD Mon YYYY')
+      using errcode = '23514', hint = 'package_expired';
   end if;
   return new;
 end;
@@ -267,3 +276,129 @@ $$;
 
 create trigger appointments_consume_package after update on public.appointments
   for each row execute function public.appointments_consume_package();
+
+-- A package is sold through sell_package(): the patient package and its invoice
+-- line are created together. Keep the two consistent afterwards:
+--   * deleting a draft invoice, or only its package line, releases the unused
+--     patient package (otherwise the FK blocks the delete, or the package stays
+--     usable without being billed); once a session was used the delete is refused;
+--   * voiding the invoice cancels the patient packages sold on it (the sale did
+--     not happen, so its sessions must not stay usable).
+create or replace function public.release_patient_packages(p_ids uuid[])
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if cardinality(coalesce(p_ids, '{}')) = 0 then
+    return;
+  end if;
+  if exists (select 1 from public.package_sessions s where s.patient_package_id = any (p_ids)) then
+    raise exception 'A session of this package has already been used; issue the invoice instead of removing the package'
+      using errcode = '23514', hint = 'package_in_use';
+  end if;
+  update public.appointments set patient_package_id = null where patient_package_id = any (p_ids);
+  delete from public.patient_packages where id = any (p_ids);
+end;
+$$;
+
+create or replace function public.invoices_release_packages()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  -- invoices_before_write (fires first) already refuses deleting a non-draft
+  perform public.release_patient_packages(array(
+    select pp.id from public.patient_packages pp where pp.invoice_id = old.id
+  ));
+  return old;
+end;
+$$;
+
+drop trigger if exists invoices_release_packages on public.invoices;
+create trigger invoices_release_packages before delete on public.invoices
+  for each row execute function public.invoices_release_packages();
+
+create or replace function public.invoice_items_release_package()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_excess integer;
+begin
+  if old.kind <> 'package' or old.package_id is null then
+    return null;
+  end if;
+  -- Lines and patient packages are not linked one-to-one (a package line may be
+  -- added to a draft before it is sold), so release only the packages that no
+  -- longer have a line: (sold, not cancelled) minus (remaining lines).
+  select count(*) - (select count(*) from public.invoice_items i
+                      where i.invoice_id = old.invoice_id and i.kind = 'package' and i.package_id = old.package_id)
+    into v_excess
+  from public.patient_packages pp
+  where pp.invoice_id = old.invoice_id and pp.package_id = old.package_id and pp.status <> 'cancelled';
+  if v_excess > 0 then
+    -- unused packages first, newest first
+    perform public.release_patient_packages(array(
+      select pp.id from public.patient_packages pp
+       where pp.invoice_id = old.invoice_id and pp.package_id = old.package_id and pp.status <> 'cancelled'
+       order by (exists (select 1 from public.package_sessions s where s.patient_package_id = pp.id)), pp.created_at desc
+       limit v_excess
+    ));
+  end if;
+  return null;
+end;
+$$;
+
+drop trigger if exists invoice_items_release_package on public.invoice_items;
+create trigger invoice_items_release_package after delete on public.invoice_items
+  for each row execute function public.invoice_items_release_package();
+
+create or replace function public.invoices_cancel_packages()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if new.status = 'void' and old.status <> 'void' then
+    update public.patient_packages
+       set status = 'cancelled',
+           notes = left(coalesce(notes || E'\n', '') || 'Cancelled: invoice ' || coalesce(new.invoice_no, '(draft)') || ' was voided', 1000)
+     where invoice_id = new.id and status <> 'cancelled';
+  end if;
+  return null;
+end;
+$$;
+
+drop trigger if exists invoices_cancel_packages on public.invoices;
+create trigger invoices_cancel_packages after update of status on public.invoices
+  for each row execute function public.invoices_cancel_packages();
+
+-- A cancelled package is unlinked from upcoming / in-progress visits; otherwise
+-- completing such a visit would fail (no session can be taken from a cancelled
+-- package) and block the dermatologist.
+create or replace function public.patient_packages_unlink_open_appointments()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if new.status = 'cancelled' and old.status <> 'cancelled' then
+    update public.appointments set patient_package_id = null
+     where patient_package_id = new.id
+       and status in ('requested', 'confirmed', 'checked_in', 'in_consultation');
+  end if;
+  return null;
+end;
+$$;
+
+drop trigger if exists patient_packages_unlink_open_appointments on public.patient_packages;
+create trigger patient_packages_unlink_open_appointments after update of status on public.patient_packages
+  for each row execute function public.patient_packages_unlink_open_appointments();

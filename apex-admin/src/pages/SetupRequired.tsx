@@ -10,7 +10,7 @@ export default function SetupRequired() {
     { icon: Database, title: "Create the Supabase project", text: "At supabase.com, region Mumbai (ap-south-1). Run the SQL migrations in supabase/migrations, then supabase/seed-config.sql." },
     { icon: KeyRound, title: "Add the public keys to the build", text: "Create apex-admin/.env.local with VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY (Project Settings → API), then run npm run build." },
     { icon: Server, title: "Deploy the Edge Functions", text: "public-enquiry, staff-admin, whatsapp-send and whatsapp-webhook. Secrets are set in Supabase, never in this app." },
-    { icon: ShieldCheck, title: "Create the owner account", text: "Sign up once, then run select bootstrap_owner('you@clinic.in'); in the SQL editor. Invite everyone else from Staff Management." },
+    { icon: ShieldCheck, title: "Create the owner account", text: "In Supabase → Authentication → Users, use “Add user” for the owner's email, then run select bootstrap_owner('you@clinic.in'); once in the SQL editor. Invite everyone else from Staff Management." },
   ];
   return (
     <div className="min-h-dvh bg-canvas px-6 py-12 sm:py-20">

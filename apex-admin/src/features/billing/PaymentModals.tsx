@@ -217,7 +217,7 @@ export function VoidInvoiceModal({ invoice, onClose }: { invoice: InvoiceFull | 
       onClose={() => !voidInv.isPending && onClose()}
       size="sm"
       title="Void this invoice?"
-      description="A void invoice keeps its number for the books but no longer counts as billed. Products sold on it are returned to stock, and packages sold on it with no sessions used are cancelled. This can't be undone."
+      description="A void invoice keeps its number for the books but no longer counts as billed. Products sold on it are returned to stock, and packages sold on it are cancelled (no further sessions can be used). This can't be undone."
       icon={
         <span className="grid h-9 w-9 place-items-center rounded-full bg-rose-50 text-rose-600 ring-1 ring-rose-100">
           <Ban size={16} />

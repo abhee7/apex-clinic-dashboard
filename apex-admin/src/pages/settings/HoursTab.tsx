@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, CalendarClock, CalendarX2, Plus, Trash2 } from "lucide-react";
 import { useAddHoliday, useBookedOnDate, useDeleteHoliday, useHolidays, useUpdateClinicSettings, type ClinicSettingsRow, type HolidayRow } from "@/data/api/settings";
 import { errorMessage } from "@/lib/supabase";
-import { todayISO } from "@/lib/dates";
+import { istToday } from "@/features/appointments/schedule";
 import { formatWeekday, pluralize } from "@/lib/utils";
 import { Button, Card, CardBody, CardHeader, ConfirmDialog, EmptyState, Field, Input, Skeleton, useToast } from "@/components/ui";
 import { SaveBar } from "./SaveBar";
@@ -89,7 +89,7 @@ function HolidaysCard() {
   const [reason, setReason] = useState("");
   const [confirm, setConfirm] = useState<HolidayRow | null>(null);
   const booked = useBookedOnDate(date);
-  const today = todayISO();
+  const today = istToday();
 
   const submit = () => {
     if (!date || !reason.trim()) return;

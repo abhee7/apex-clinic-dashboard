@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Navigate, useLocation } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
 import type { Session, User } from "@supabase/supabase-js";
 import { supabase, supabaseConfigured, errorMessage } from "@/lib/supabase";
 import { canOpen, type Area, type StaffRole } from "@/lib/permissions";
@@ -99,6 +100,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [staff, setStaff] = useState<StaffProfile | null>(null);
   const [signOutReason, setSignOutReason] = useState<string | null>(null);
   const mustSetPassword = useRef(false);
+
+  // Shared front-desk computers: never show one user's cached rows (patients, clinical, money) to
+  // the next person. Drop the whole query cache whenever the signed-in user changes or signs out.
+  const qc = useQueryClient();
+  const lastUserId = useRef<string | null | undefined>(undefined);
+  const userId = session?.user.id ?? null;
+  useEffect(() => {
+    if (lastUserId.current !== undefined && lastUserId.current !== userId) qc.clear();
+    lastUserId.current = userId;
+  }, [userId, qc]);
 
   const applySession = useCallback(async (s: Session | null) => {
     setSession(s);

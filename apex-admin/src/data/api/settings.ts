@@ -1,6 +1,6 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { db } from "@/lib/supabase";
-import { todayISO } from "@/lib/dates";
+import { istToday } from "@/features/appointments/schedule";
 import { istDayRange } from "./common";
 import type { ServiceCategory, Tables, TablesInsert, TablesUpdate } from "@/data/db";
 
@@ -57,7 +57,7 @@ export function useHolidays(scope: "upcoming" | "past") {
   return useQuery({
     queryKey: ["settings", "holidays", scope],
     queryFn: async () => {
-      const today = todayISO();
+      const today = istToday();
       const base = db().from("clinic_holidays").select("*");
       const { data, error } =
         scope === "upcoming"

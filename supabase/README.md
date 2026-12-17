@@ -307,11 +307,10 @@ Other error codes:
 | `void_prescription(p_prescription_id, p_reason, p_create_replacement?) → uuid` | |
 | `log_access(p_table, p_row_id, p_purpose?)` | SECURITY DEFINER |
 | `issue_invoice(p_invoice_id) → invoices` | In the same transaction, deducts every `product` line's quantity from stock, earliest-expiring unexpired batch first. It writes `sale` movements linked to the line. If stock is short, the whole issue rolls back with hint `insufficient_stock`. It never deducts a line twice. |
-| `void_invoice(p_invoice_id, p_reason) → invoices` | Voiding an issued invoice returns the sold stock to the same batches (`return` movements). A refund alone moves no stock. |
-| `void_invoice(p_invoice_id, p_reason) → invoices` | Owner/admin |
+| `void_invoice(p_invoice_id, p_reason) → invoices` | Owner/admin; refused while money is held (refund first, hint `invoice_has_payments`). Voiding an issued invoice returns the sold stock to the same batches (`return` movements) and cancels the patient packages sold on it (open visits linked to them are unlinked). A refund alone moves no stock. |
 | `record_payment(p_invoice_id, p_amount, p_method, p_reference?, p_received_at?) → payments` | |
 | `refund_payment(p_payment_id, p_amount, p_reason, p_method?) → refunds` | Owner/admin |
-| `sell_package(p_patient_id, p_package_id, p_invoice_id?) → {patient_package_id, invoice_id}[]` | |
+| `sell_package(p_patient_id, p_package_id, p_invoice_id?) → {patient_package_id, invoice_id}[]` | Deleting the draft invoice, or just its package line, releases the unused patient package; if a session was already used the delete is refused (hint `package_in_use`). A package can only be linked to a visit on or before its expiry date (hint `package_expired`). |
 | `record_stock_movement(p_item_id, p_qty, p_reason, p_batch_id?, p_note?, p_appointment_id?, p_invoice_item_id?) → stock_movements[]` | First-expiry-first-out when no batch is given |
 | `receive_stock(p_item_id, p_batch_no, p_qty, p_unit_cost?, p_expiry_date?, p_supplier_id?, p_received_on?, p_note?) → uuid` | Owner/admin |
 | `queue_notification(p_template_key, p_patient_id?, p_lead_id?, p_appointment_id?, p_variables?, p_to_phone?) → uuid` | SECURITY DEFINER, role-checked |

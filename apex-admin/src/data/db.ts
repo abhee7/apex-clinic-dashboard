@@ -136,6 +136,8 @@ export type DbErrorHint =
   | "package_expired"
   | "package_exhausted"
   | "package_patient_mismatch"
+  /** deleting a draft invoice / its package line when a session of the sold package was already used */
+  | "package_in_use"
   | "stock_negative"
   /** issue_invoice: a product line cannot be covered by unexpired stock (item name in message; issue rolled back) */
   | "insufficient_stock"

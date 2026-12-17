@@ -3,7 +3,8 @@ import { Link } from "react-router-dom";
 import { AlertTriangle, CalendarOff, Plus, Trash2 } from "lucide-react";
 import { useAddLeave, useDeleteLeave, useLeaveConflicts, useStaffLeave, type LeaveEntry } from "@/data/api/staff";
 import { errorMessage } from "@/lib/supabase";
-import { daysBetween, todayISO } from "@/lib/dates";
+import { daysBetween } from "@/lib/dates";
+import { istToday } from "@/features/appointments/schedule";
 import { formatDate, pluralize } from "@/lib/utils";
 import { Badge, Button, ConfirmDialog, EmptyState, Field, Input, Skeleton, useToast } from "@/components/ui";
 import { formatDateTimeIST } from "./staffUtils";
@@ -14,7 +15,7 @@ export function LeaveManager({ staffId, firstName }: { staffId: string; firstNam
   const leave = useStaffLeave(staffId);
   const add = useAddLeave();
   const del = useDeleteLeave();
-  const today = todayISO();
+  const today = istToday();
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [reason, setReason] = useState("");

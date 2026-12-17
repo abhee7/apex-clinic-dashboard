@@ -379,24 +379,9 @@ async function saveDraft(input: SaveDraftInput): Promise<string> {
   const keep = new Set(input.lines.filter((l) => l.id).map((l) => l.id!));
   const removed = existing.filter((e) => !keep.has(e.id));
 
-  // Package lines already assigned to the patient (sold through sell_package) can only be
-  // dropped by cancelling that patient package, which is an admin-only action.
-  const pps = must(await s.from("patient_packages").select("id, package_id, status, sessions_used").eq("invoice_id", invoiceId).neq("status", "cancelled")) ?? [];
-  const toCancel: string[] = [];
-  for (const pkgId of new Set(pps.map((p) => p.package_id))) {
-    const linked = pps.filter((p) => p.package_id === pkgId);
-    const lines = input.lines.filter((l) => l.kind === "package" && l.package_id === pkgId).length;
-    if (linked.length > lines) {
-      const extra = linked
-        .filter((p) => p.sessions_used === 0)
-        .slice(0, linked.length - lines)
-        .map((p) => p.id);
-      if (extra.length < linked.length - lines) throw new Error("A package on this invoice already has sessions recorded, so its line can't be removed.");
-      if (!input.isAdmin) throw new Error("This package was already assigned to the patient. Ask an owner or admin to remove it (it cancels the patient's package).");
-      toCancel.push(...extra);
-    }
-  }
-  if (toCancel.length) must(await s.from("patient_packages").update({ status: "cancelled", notes: "Removed from draft invoice" }).in("id", toCancel).select("id"));
+  // Removing a package line from a draft releases the (unused) patient package sold on it in
+  // the same statement (trigger invoice_items_release_package); if a session of it was already
+  // used the database refuses with hint 'package_in_use'.
   if (removed.length) must(await s.from("invoice_items").delete().in("id", removed.map((r) => r.id)).select("id"));
 
   for (const l of input.lines.filter((x) => x.id)) {
@@ -508,10 +493,10 @@ export function useDeleteDraft() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (id: string) => {
-      const s = db();
-      const pps = must(await s.from("patient_packages").select("id").eq("invoice_id", id)) ?? [];
-      if (pps.length) throw new Error("A package on this draft is already assigned to the patient. An owner or admin can void the draft instead.");
-      must(await s.from("invoices").delete().eq("id", id).eq("status", "draft").select("id"));
+      // Unused packages sold on the draft are released with it (trigger invoices_release_packages);
+      // a package with a session already used blocks the delete (hint 'package_in_use').
+      const deleted = must(await db().from("invoices").delete().eq("id", id).eq("status", "draft").select("id")) ?? [];
+      if (!deleted.length) throw new Error("This draft could not be deleted (it may already be issued or removed).");
     },
     onSettled: () => invalidateAll(qc),
   });
@@ -543,18 +528,15 @@ export function useRefundPayment() {
   });
 }
 
-/** Voids the invoice (admin) and cancels the patient packages sold on it that have no sessions used. */
+/**
+ * Voids the invoice (admin). In the same transaction the database returns sold stock and
+ * cancels the patient packages sold on it (trigger invoices_cancel_packages).
+ */
 export function useVoidInvoice() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (a: { invoiceId: string; reason: string }) => {
-      const s = db();
-      const inv = must(await s.rpc("void_invoice", { p_invoice_id: a.invoiceId, p_reason: a.reason }));
-      const pps = must(await s.from("patient_packages").select("id, sessions_used").eq("invoice_id", a.invoiceId).eq("status", "active")) ?? [];
-      const ids = pps.filter((p) => p.sessions_used === 0).map((p) => p.id);
-      if (ids.length) must(await s.from("patient_packages").update({ status: "cancelled", notes: `Invoice voided: ${a.reason}`.slice(0, 1000) }).in("id", ids).select("id"));
-      return inv;
-    },
+    mutationFn: async (a: { invoiceId: string; reason: string }) =>
+      must(await db().rpc("void_invoice", { p_invoice_id: a.invoiceId, p_reason: a.reason })),
     onSettled: () => invalidateAll(qc),
   });
 }

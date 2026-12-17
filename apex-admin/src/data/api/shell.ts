@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { db } from "@/lib/supabase";
-import { todayISO } from "@/lib/dates";
+import { istToday } from "@/features/appointments/schedule";
 import { useAuth } from "@/auth";
 import { canOpen } from "@/lib/permissions";
 
@@ -33,7 +33,7 @@ export function useShellCounts() {
     enabled: !!role,
     refetchInterval: 60_000,
     queryFn: async (): Promise<ShellCounts> => {
-      const today = todayISO();
+      const today = istToday(); // clinic date (Asia/Kolkata), not the browser's
       const s = db();
       const dayStart = new Date(`${today}T00:00:00+05:30`).toISOString();
       const dayEnd = new Date(`${today}T23:59:59.999+05:30`).toISOString();
