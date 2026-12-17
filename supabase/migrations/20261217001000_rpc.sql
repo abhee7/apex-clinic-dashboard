@@ -932,6 +932,68 @@ end;
 $$;
 
 -- ---------------------------------------------------------------------------
+-- Staff self-service and invitation status
+-- ---------------------------------------------------------------------------
+
+-- Lets any active staff member change their own display name and phone.
+-- Nothing else on the row can change here (role/activation stay admin-only).
+-- Audited by the staff audit trigger.
+create or replace function public.update_my_profile(p_full_name text, p_phone text default null)
+returns public.staff
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  r public.staff;
+  v_name text := trim(coalesce(p_full_name, ''));
+  v_phone text := nullif(trim(coalesce(p_phone, '')), '');
+begin
+  if auth.uid() is null or not public.is_staff() then
+    raise exception 'Not allowed' using errcode = '42501', hint = 'forbidden';
+  end if;
+  if length(v_name) not between 1 and 120 then
+    raise exception 'Enter your name (1-120 characters)' using errcode = '22023', hint = 'invalid_name';
+  end if;
+  update public.staff
+     set full_name = v_name,
+         phone = public.normalize_phone_in(v_phone)
+   where id = auth.uid() and is_active
+  returning * into r;
+  if r.id is null then
+    raise exception 'Not allowed' using errcode = '42501', hint = 'forbidden';
+  end if;
+  return r;
+end;
+$$;
+
+-- Invitation / sign-in status of staff accounts for the Staff page
+-- (owner/admin only). Exposes only these three auth timestamps.
+create or replace function public.staff_auth_status()
+returns table (
+  staff_id uuid,
+  invited_at timestamptz,
+  email_confirmed_at timestamptz,
+  last_sign_in_at timestamptz
+)
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+begin
+  if not public.is_admin() then
+    raise exception 'Only an owner or admin can view account status' using errcode = '42501', hint = 'admin_only';
+  end if;
+  return query
+    select s.id, u.invited_at, u.email_confirmed_at, u.last_sign_in_at
+    from public.staff s
+    join auth.users u on u.id = s.id
+    order by s.full_name;
+end;
+$$;
+
+-- ---------------------------------------------------------------------------
 -- First-owner bootstrap (run once from the Supabase SQL editor).
 -- Works only while no owner exists. Not executable through the API.
 -- ---------------------------------------------------------------------------

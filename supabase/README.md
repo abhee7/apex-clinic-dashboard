@@ -55,7 +55,8 @@ Open **SQL Editor > New query**. Paste and **Run** each file from `supabase/migr
 | 11 | `20261217001100_reports.sql` | report and overview functions |
 | 12 | `20261217001200_storage.sql` | private `patient-documents` bucket and its policies |
 | 13 | `20261217001300_scheduled_jobs.sql` | reminder and retention jobs (scheduled if pg_cron is enabled) |
-| 14 | `20261217001400_privileges.sql` | function execute privileges (**must be last**) |
+| 14 | `20261217001350_realtime.sql` | adds leads, appointments, lead_activities, invoices, payments, notifications to the `supabase_realtime` publication |
+| 15 | `20261217001400_privileges.sql` | function execute privileges (**must be last**) |
 
 > Before step 13, enable **pg_cron** under **Database > Extensions**, so the jobs are scheduled automatically. If you forgot, see section 9.
 
@@ -203,6 +204,12 @@ To go live:
 4. Webhook: callback URL `https://<ref>.supabase.co/functions/v1/whatsapp-webhook`, verify token = `WHATSAPP_WEBHOOK_VERIFY_TOKEN`. Subscribe to `messages`.
 5. Send one message from the app. On success `clinic_settings.whatsapp_status` becomes `configured`.
 
+How sending works:
+
+- `whatsapp-send` accepts a message in status `queued`, `awaiting_configuration` or `failed`.
+- **Retrying a failed message reuses the same row**: `attempts` goes up by one and `last_attempt_at` is set.
+- Messages queued automatically (by triggers or the reminder job) are **not** sent by themselves. Staff send them from the app, unless the optional dispatcher in section 9 is set up. That dispatcher sends only `queued` rows, up to 25 per run; failed rows wait for a manual retry.
+
 ## 9. Scheduled jobs (pg_cron)
 
 Migration 13 schedules these jobs when pg_cron is enabled:
@@ -234,6 +241,14 @@ $$);
 ```
 
 Without it, staff send queued messages from the app. Each send calls `whatsapp-send`.
+
+### Realtime
+
+Migration 14 adds `leads`, `appointments`, `lead_activities`, `invoices`, `payments` and `notifications` to the `supabase_realtime` publication, so the admin app can refresh lists live with `supabase.channel(...).on('postgres_changes', ...)`.
+
+- Realtime applies RLS to each subscriber, so a user only receives changes to rows they are allowed to read. For example, receptionists never receive consultation data, which is not published at all.
+- The migration does nothing if the publication does not exist, and it skips tables that are already members.
+- Check the result under **Database > Publications**, or with `select tablename from pg_publication_tables where pubname = 'supabase_realtime';`.
 
 ## 10. Backups, retention and exports
 
@@ -299,7 +314,9 @@ Other error codes:
 | `receive_stock(p_item_id, p_batch_no, p_qty, p_unit_cost?, p_expiry_date?, p_supplier_id?, p_received_on?, p_note?) → uuid` | Owner/admin |
 | `queue_notification(p_template_key, p_patient_id?, p_lead_id?, p_appointment_id?, p_variables?, p_to_phone?) → uuid` | SECURITY DEFINER, role-checked |
 | `log_lead_event(p_lead_id, p_body)` | |
-| `report_overview(p_from, p_to) → jsonb` | 10 KPIs, each `{value, previous, change_pct}`. `previous` and `change_pct` are null when the prior period has no data. |
+| `update_my_profile(p_full_name, p_phone?) → staff` | Any active staff member can change their own name and phone, nothing else. SECURITY DEFINER, audited. |
+| `staff_auth_status() → {staff_id, invited_at, email_confirmed_at, last_sign_in_at}[]` | Owner/admin only, SECURITY DEFINER. A pending invite has `invited_at` set and `last_sign_in_at` null. |
+| `report_overview(p_from, p_to) → jsonb` | KPIs, each `{value, previous, change_pct}`. `previous` and `change_pct` are null when the prior period has no data. Also returns `cancelled_appointments`, `todays_revenue` (compared with yesterday) and `series.{revenue, completed, new_patients}`, with one `{date, value}` point per day. |
 | `report_revenue(p_from, p_to, p_group_by = day\|month\|service\|dermatologist\|payment_method)` | |
 | `report_collections(p_date)` | |
 | `report_appointments(p_from, p_to)` | |

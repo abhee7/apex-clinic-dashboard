@@ -77,6 +77,10 @@ declare
   v_leads numeric; v_leads_conv numeric; v_leads_prev numeric; v_leads_conv_prev numeric;
   v_pending numeric; v_upcoming numeric; v_outstanding numeric; v_today numeric;
   v_paid_cnt numeric; v_paid_cnt_prev numeric;
+  v_cancel numeric; v_cancel_prev numeric;
+  v_today_rev numeric; v_yday_rev numeric; v_yday_cnt numeric;
+  v_series jsonb;
+  v_clinic_today date := public.clinic_today();
 begin
   perform public.assert_report_range(p_from, p_to);
   n := p_to - p_from + 1;
@@ -131,7 +135,58 @@ begin
   select coalesce(sum(i.total - (i.amount_paid - i.amount_refunded)), 0) into v_outstanding
   from public.invoices i where i.status in ('issued', 'partially_paid');
 
+  select count(*) filter (where (a.starts_at at time zone tz)::date between p_from and p_to and a.status = 'cancelled'),
+         count(*) filter (where (a.starts_at at time zone tz)::date between pf and pt and a.status = 'cancelled')
+    into v_cancel, v_cancel_prev
+  from public.appointments a;
+
+  -- today's net collections vs yesterday (clinic dates); NULL previous when nothing was collected yesterday
+  select coalesce(sum(p.amount) filter (where (p.received_at at time zone tz)::date = v_clinic_today), 0),
+         coalesce(sum(p.amount) filter (where (p.received_at at time zone tz)::date = v_clinic_today - 1), 0),
+         count(*) filter (where (p.received_at at time zone tz)::date = v_clinic_today - 1)
+    into v_today_rev, v_yday_rev, v_yday_cnt
+  from public.payments p;
+  v_today_rev := v_today_rev - coalesce((select sum(r.amount) from public.refunds r
+                                         where (r.created_at at time zone tz)::date = v_clinic_today), 0);
+  v_yday_rev := v_yday_rev - coalesce((select sum(r.amount) from public.refunds r
+                                       where (r.created_at at time zone tz)::date = v_clinic_today - 1), 0);
+  if v_yday_cnt = 0 then
+    v_yday_rev := null;
+  end if;
+
+  -- per-day series for sparklines (every day of the range; zeros are real zeros)
+  with days as (select d::date as d from generate_series(p_from, p_to, interval '1 day') d),
+  rev as (
+    select x.d, sum(x.amt) as amt from (
+      select (p.received_at at time zone tz)::date as d, p.amount as amt from public.payments p
+      where (p.received_at at time zone tz)::date between p_from and p_to
+      union all
+      select (r.created_at at time zone tz)::date, -r.amount from public.refunds r
+      where (r.created_at at time zone tz)::date between p_from and p_to
+    ) x group by x.d
+  ),
+  done as (
+    select (a.starts_at at time zone tz)::date as d, count(*) as c from public.appointments a
+    where a.status = 'completed' and (a.starts_at at time zone tz)::date between p_from and p_to group by 1
+  ),
+  newp as (
+    select (p.created_at at time zone tz)::date as d, count(*) as c from public.patients p
+    where p.status <> 'merged' and (p.created_at at time zone tz)::date between p_from and p_to group by 1
+  )
+  select jsonb_build_object(
+    'revenue', jsonb_agg(jsonb_build_object('date', days.d, 'value', coalesce(rev.amt, 0)) order by days.d),
+    'completed', jsonb_agg(jsonb_build_object('date', days.d, 'value', coalesce(done.c, 0)) order by days.d),
+    'new_patients', jsonb_agg(jsonb_build_object('date', days.d, 'value', coalesce(newp.c, 0)) order by days.d)
+  ) into v_series
+  from days
+  left join rev on rev.d = days.d
+  left join done on done.d = days.d
+  left join newp on newp.d = days.d;
+
   return jsonb_build_object(
+    'cancelled_appointments', public.kpi_json(v_cancel, nullif(v_cancel_prev, 0)),
+    'todays_revenue', public.kpi_json(v_today_rev, v_yday_rev),
+    'series', v_series,
     'from', p_from, 'to', p_to, 'previous_from', pf, 'previous_to', pt,
     'total_patients', public.kpi_json(v_total_now, nullif(v_total_prev, 0)),
     'new_patients', public.kpi_json(v_new_pat, nullif(v_new_pat_prev, 0)),

@@ -59,6 +59,8 @@ grant execute on function
   public.record_stock_movement(uuid, numeric, public.stock_reason, uuid, text, uuid, uuid),
   public.receive_stock(uuid, text, numeric, numeric, date, uuid, date, text),
   public.queue_notification(text, uuid, uuid, uuid, jsonb, text),
+  public.update_my_profile(text, text),
+  public.staff_auth_status(),
   public.report_overview(date, date),
   public.report_revenue(date, date, text),
   public.report_collections(date),

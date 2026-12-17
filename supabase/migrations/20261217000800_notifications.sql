@@ -40,7 +40,10 @@ create table public.notifications (
   created_by uuid references public.staff (id),
   created_at timestamptz not null default now(),
   sent_at timestamptz,
-  status_updated_at timestamptz not null default now()
+  status_updated_at timestamptz not null default now(),
+  -- delivery attempts through the Cloud API (failed messages are retried in place)
+  attempts integer not null default 0 check (attempts >= 0),
+  last_attempt_at timestamptz
 );
 create index notifications_status_idx on public.notifications (status, created_at);
 create index notifications_patient_idx on public.notifications (patient_id, created_at desc);
@@ -65,6 +68,8 @@ begin
       end if;
       new.provider_message_id := null;
       new.sent_at := null;
+      new.attempts := 0;
+      new.last_attempt_at := null;
     end if;
     new.created_at := now();
     new.status_updated_at := now();

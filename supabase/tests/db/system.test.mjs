@@ -3,7 +3,8 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { createDb, seedTeam, makePatient, makeAppointment, expectError, nextWeekday, todayIst, addDays, SEED_FILE } from './harness.mjs';
+import { join } from 'node:path';
+import { createDb, seedTeam, makePatient, makeAppointment, expectError, nextWeekday, todayIst, addDays, SEED_FILE, MIGRATIONS_DIR } from './harness.mjs';
 
 let db;
 
@@ -64,6 +65,17 @@ test('reports on an empty database return zeros and nulls, never invented number
     assert.equal(ov.r[k].change_pct, null, `${k} change`);
   }
   assert.deepEqual(ov.r.lead_conversion_rate, { value: null, previous: null, change_pct: null });
+  for (const k of ['cancelled_appointments', 'todays_revenue']) {
+    assert.equal(Number(ov.r[k].value), 0, `${k} value`);
+    assert.equal(ov.r[k].previous, null, `${k} previous`);
+    assert.equal(ov.r[k].change_pct, null, `${k} change`);
+  }
+  for (const s of ['revenue', 'completed', 'new_patients']) {
+    assert.equal(ov.r.series[s].length, 30, `${s} has one point per day`);
+    assert.equal(ov.r.series[s][0].date, from);
+    assert.equal(ov.r.series[s][29].date, to);
+    assert.ok(ov.r.series[s].every((p) => Number(p.value) === 0), `${s} all zero`);
+  }
 
   const rev = await db.q(`select * from public.report_revenue($1, $2, 'day')`, [from, to]);
   assert.equal(rev.length, 30);
@@ -109,6 +121,11 @@ test('reports reflect real rows and RLS', async () => {
   assert.equal(ov.revenue_collected.previous, null, 'no prior-period payments');
   assert.equal(Number(ov.outstanding_balance.value), 200);
   assert.equal(Number(ov.new_patients.value), 1);
+  assert.equal(Number(ov.todays_revenue.value), 300);
+  assert.equal(ov.todays_revenue.previous, null);
+  assert.deepEqual(ov.series.revenue, [{ date: todayIst(), value: 300 }]);
+  assert.deepEqual(ov.series.new_patients, [{ date: todayIst(), value: 1 }]);
+  assert.deepEqual(ov.series.completed, [{ date: todayIst(), value: 0 }]);
   const out = await db.q(`select * from public.report_outstanding()`);
   assert.equal(out.length, 1);
   assert.equal(Number(out[0].balance), 200);
@@ -240,6 +257,52 @@ test('retention purge deletes only stale unconverted website enquiries (and thei
   assert.equal((await db.one(`select count(*)::int n from public.notifications where lead_id = $1`, [oldId])).n, 0);
   const purge = await db.one(`select changed from public.audit_log where action = 'PURGE' order by id desc limit 1`);
   assert.equal(purge.changed.purged_count, 1);
+});
+
+test('update_my_profile edits only own name/phone; staff_auth_status is admin-only', async () => {
+  const u = db.users;
+  await db.asUser(u.recep);
+  assert.equal((await db.q(`update public.staff set full_name = 'x' where id = $1 returning id`, [u.recep])).length, 0, 'RLS still blocks direct edits');
+  const r = await db.one(`select * from public.update_my_profile('  Priya Reception ', '98765 00099')`);
+  assert.equal(r.id, u.recep);
+  assert.equal(r.full_name, 'Priya Reception');
+  assert.equal(r.phone, '+919876500099');
+  assert.equal(r.role, 'receptionist');
+  await expectError(() => db.q(`select public.update_my_profile('', null)`), { hint: 'invalid_name' });
+  await expectError(() => db.q(`select public.update_my_profile('Ok', '123')`), { hint: 'invalid_phone' });
+  assert.equal((await db.one(`select * from public.update_my_profile('Priya R', null)`)).phone, null);
+  await expectError(() => db.q(`select * from public.staff_auth_status()`), { hint: 'admin_only' });
+
+  await db.asUser(u.owner);
+  const a = await db.one(`select changed_columns, actor_id from public.audit_log where table_name = 'staff' and row_id = $1 and action = 'UPDATE' order by id desc limit 1`, [u.recep]);
+  assert.equal(a.actor_id, u.recep);
+  assert.ok(a.changed_columns.includes('phone'));
+
+  await db.asSystem();
+  await db.q(`update auth.users set invited_at = now() - interval '1 day', email_confirmed_at = now() where id = $1`, [u.recep]);
+  await db.asUser(u.admin);
+  const st = await db.q(`select * from public.staff_auth_status()`);
+  assert.deepEqual(Object.keys(st[0]).sort(), ['email_confirmed_at', 'invited_at', 'last_sign_in_at', 'staff_id']);
+  const rec = st.find((x) => x.staff_id === u.recep);
+  assert.ok(rec.invited_at && rec.email_confirmed_at);
+  assert.equal(rec.last_sign_in_at, null);
+
+  // deactivated staff cannot edit their profile
+  const leaver = await db.createStaff('leaver2', 'staff', { is_active: false });
+  await db.asUser(leaver);
+  await expectError(() => db.q(`select public.update_my_profile('X', null)`), { hint: 'forbidden' });
+});
+
+test('realtime migration no-ops without the publication and is idempotent with it', async () => {
+  await db.asSystem();
+  const sql = readFileSync(join(MIGRATIONS_DIR, '20261217001350_realtime.sql'), 'utf8');
+  await db.pg.exec(sql); // no publication in the test database: notice only
+  await db.q(`create publication supabase_realtime`);
+  await db.q(`alter publication supabase_realtime add table public.leads`); // already a member
+  await db.pg.exec(sql);
+  await db.pg.exec(sql);
+  const t = (await db.q(`select tablename from pg_publication_tables where pubname = 'supabase_realtime' order by 1`)).map((r) => r.tablename);
+  assert.deepEqual(t, ['appointments', 'invoices', 'lead_activities', 'leads', 'notifications', 'payments']);
 });
 
 test('functions run with search_path pinned (no hijack via a caller-owned schema)', async () => {

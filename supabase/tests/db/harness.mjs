@@ -40,6 +40,10 @@ create schema auth;
 create table auth.users (
   id uuid primary key default gen_random_uuid(),
   email text unique,
+  invited_at timestamptz,
+  email_confirmed_at timestamptz,
+  last_sign_in_at timestamptz,
+  encrypted_password text,
   created_at timestamptz not null default now()
 );
 create function auth.jwt() returns jsonb language sql stable as $$

@@ -5,6 +5,8 @@
 // POST with header x-dispatch-secret = WHATSAPP_DISPATCH_SECRET (optional scheduled
 // dispatcher, see README): {action: "dispatch", limit?} sends queued messages.
 //
+// A notification in status queued, awaiting_configuration or failed can be
+// (re)sent; a retry reuses the same row and increments `attempts`.
 // Honesty rules: if WHATSAPP_TOKEN / WHATSAPP_PHONE_NUMBER_ID are not set, the
 // message is marked 'awaiting_configuration' and that status is returned. A
 // message is 'sent' only when the Cloud API accepted it (provider id stored).
@@ -40,7 +42,7 @@ interface SendResult {
 async function sendOne(admin: SupabaseClient, id: string): Promise<SendResult> {
   const { data: n, error } = await admin
     .from("notifications")
-    .select("id, status, to_phone, template_key, variables")
+    .select("id, status, to_phone, template_key, variables, attempts")
     .eq("id", id)
     .maybeSingle();
   if (error || !n) return { notification_id: id, status: "failed", error: "Notification not found" };
@@ -66,10 +68,11 @@ async function sendOne(admin: SupabaseClient, id: string): Promise<SendResult> {
     return { notification_id: id, status: "awaiting_configuration", error: msg };
   }
 
-  // claim the row (prevents double sends from concurrent calls)
+  // claim the row (prevents double sends from concurrent calls). 'failed'
+  // messages are retried in place: same row, attempts + 1.
   const { data: claimed } = await admin
     .from("notifications")
-    .update({ status: "sending", error: null })
+    .update({ status: "sending", error: null, attempts: (Number(n.attempts) || 0) + 1, last_attempt_at: new Date().toISOString() })
     .eq("id", id)
     .in("status", ["queued", "awaiting_configuration", "failed"])
     .select("id")

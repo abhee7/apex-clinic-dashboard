@@ -145,7 +145,8 @@ export type DbErrorHint =
   | "bad_storage_path"
   | "invalid_range"
   | "invalid_group_by"
-  | "rate_limited";
+  | "rate_limited"
+  | "invalid_name";
 /** PostgrestError.code values used for conflicts besides the hints. */
 export const DB_ERROR_CODES = {
   /** exclusion constraint appointments_no_double_booking: the slot is taken */
@@ -184,6 +185,25 @@ export interface ReportOverview {
   outstanding_balance: Kpi;
   /** value/previous are percentages (0–100) or null when there were no leads */
   lead_conversion_rate: Kpi;
+  /** appointments in the range with status cancelled (vs previous period) */
+  cancelled_appointments: Kpi;
+  /** net collections today (clinic date) vs yesterday; previous null when nothing was collected yesterday */
+  todays_revenue: Kpi;
+  /** one point per day of [from, to]; zeros are real zeros */
+  series: {
+    /** net collections (payments - refunds) */
+    revenue: SeriesPoint[];
+    /** appointments completed (by appointment date) */
+    completed: SeriesPoint[];
+    /** patients registered */
+    new_patients: SeriesPoint[];
+  };
+}
+
+export interface SeriesPoint {
+  /** YYYY-MM-DD clinic date */
+  date: string;
+  value: number;
 }
 
 export type RevenueGroupBy = "day" | "month" | "service" | "dermatologist" | "payment_method";
@@ -1228,6 +1248,9 @@ export type Database = {
           created_at: string;
           sent_at: string | null;
           status_updated_at: string;
+          /** Cloud API send attempts; a failed message is retried in place via whatsapp-send */
+          attempts: number;
+          last_attempt_at: string | null;
         };
         /** create through rpc('queue_notification') */
         Insert: never;
@@ -1433,6 +1456,18 @@ export type Database = {
           p_to_phone?: string | null;
         };
         Returns: string | null;
+      };
+
+      /* staff self-service / admin */
+      /** any active staff member: own name and phone only (phone normalised to +91…, null clears it) */
+      update_my_profile: {
+        Args: { p_full_name: string; p_phone?: string | null };
+        Returns: Database["public"]["Tables"]["staff"]["Row"];
+      };
+      /** owner/admin only (hint 'admin_only' otherwise); pending invite = invited_at set and last_sign_in_at null */
+      staff_auth_status: {
+        Args: Record<PropertyKey, never>;
+        Returns: { staff_id: string; invited_at: string | null; email_confirmed_at: string | null; last_sign_in_at: string | null }[];
       };
 
       /* reports (all dates are clinic dates YYYY-MM-DD, inclusive) */
