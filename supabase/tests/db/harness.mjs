@@ -25,7 +25,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 export const MIGRATIONS_DIR = join(here, '..', '..', 'migrations');
 export const SEED_FILE = join(here, '..', '..', 'seed-config.sql');
 
-const SUPABASE_STUBS = `
+export const SUPABASE_STUBS = `
 create role anon nologin noinherit;
 create role authenticated nologin noinherit;
 create role service_role nologin noinherit bypassrls;
