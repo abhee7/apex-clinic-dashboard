@@ -89,10 +89,18 @@ test('website enquiry: stores a lead (appointment_requested) and queues an ackno
   assert.equal(l.source_page, '/apex-clinic/');
   assert.equal(l.created_by, null);
   assert.ok(l.consent_at);
-  const n = await db.one(`select template_key, status, rendered_body from public.notifications where lead_id = $1`, [l.id]);
+  // H2d: no automatic message to an unverified number; staff send it after review
+  assert.equal((await db.q(`select id from public.notifications where lead_id = $1`, [l.id])).length, 0);
+  await db.asUser(u.recep);
+  const nid = (await db.one(`select public.queue_notification('request_received', null, $1) as id`, [l.id])).id;
+  const n = await db.one(`select template_key, status, rendered_body, to_phone, origin from public.notifications where id = $1`, [nid]);
   assert.equal(n.template_key, 'request_received');
   assert.equal(n.status, 'awaiting_configuration');
+  assert.equal(n.to_phone, '+919890012345');
+  assert.equal(n.origin, 'manual');
   assert.match(n.rendered_body, new RegExp(ref));
+  assert.match(n.rendered_body, /4 PM – 7 PM/);
+  await db.asSystem();
   // the rate-limit table stores hashes only
   const rl = await db.q(`select bucket, key_hash from public.enquiry_rate_limits`);
   assert.ok(rl.every((r) => !r.key_hash.includes('9890012345')));
@@ -197,6 +205,63 @@ test('propose_appointment_time and reject_appointment_request', async () => {
   const rej = await db.one(`select status, lost_reason from public.leads where id = $1`, [l]);
   assert.equal(rej.status, 'lost');
   assert.match(rej.lost_reason, /Not a dermatology concern/);
+});
+
+test('website enquiry: clinic-wide hourly cap (clinic_settings.enquiry_hourly_cap)', async () => {
+  await db.asSystem();
+  const recent = (await db.one(`select count(*)::int n from public.leads where source = 'website' and created_at > now() - interval '1 hour'`)).n;
+  await db.q(`update public.clinic_settings set enquiry_hourly_cap = $1`, [recent + 1]);
+  await submit(enquiry({ phone: '9555500001' }), '7'.repeat(64));
+  await expectError(() => submit(enquiry({ phone: '9555500002' }), '8'.repeat(64)), { code: 'AP429', hint: 'rate_limited' });
+  await db.asSystem();
+  await db.q(`update public.clinic_settings set enquiry_hourly_cap = 30`);
+});
+
+test('consent travels from the enquiry to the patient (M4)', async () => {
+  await db.asServiceRole();
+  const ref = (await db.one(`select public.create_website_enquiry($1::jsonb, $2, $3) as r`, [
+    JSON.stringify(enquiry({ full_name: 'Consent Person', phone: '9555500010', consent_version: 'privacy-2026-12' })), '9'.repeat(64), 'a1'.repeat(32)])).r;
+  await db.asUser(u.recep);
+  const lead = await db.one(`select id, consent_at, consent_version from public.leads where enquiry_ref = $1`, [ref]);
+  assert.equal(lead.consent_version, 'privacy-2026-12');
+  const pid = (await db.one(`select public.convert_lead($1) as id`, [lead.id])).id;
+  const p = await db.one(`select consent_at, consent_version, consent_channel from public.patients where id = $1`, [pid]);
+  assert.equal(new Date(p.consent_at).toISOString(), new Date(lead.consent_at).toISOString());
+  assert.equal(p.consent_version, 'privacy-2026-12');
+  assert.equal(p.consent_channel, 'website');
+  // linking a second enquiry to an existing patient keeps the first consent
+  const p2 = await makePatient(db, 'Walk In', '9555500011');
+  await db.asServiceRole();
+  const ref2 = (await db.one(`select public.create_website_enquiry($1::jsonb, $2, $3) as r`, [
+    JSON.stringify(enquiry({ full_name: 'Walk In', phone: '9555500011' })), 'b2'.repeat(32), 'c3'.repeat(32)])).r;
+  await db.asUser(u.recep);
+  const l2 = (await db.one(`select id from public.leads where enquiry_ref = $1`, [ref2])).id;
+  assert.equal((await db.one(`select public.convert_lead($1) as id`, [l2])).id, p2);
+  assert.equal((await db.one(`select consent_channel from public.patients where id = $1`, [p2])).consent_channel, 'website');
+});
+
+test('erase_lead removes the enquiry and every audit copy; leaves one ERASE row (M4)', async () => {
+  await db.asUser(u.recep);
+  const l = (await db.one(`insert into public.leads (full_name, phone_e164, source) values ('Erase Me', '9444400001', 'phone') returning id`)).id;
+  await db.q(`insert into public.lead_activities (lead_id, kind, body) values ($1, 'call', 'Asked about peels')`, [l]);
+  const nid = (await db.one(`select public.queue_notification('request_received', null, $1) as id`, [l])).id;
+  await db.q(`update public.leads set status = 'contacted' where id = $1`, [l]);
+  await expectError(() => db.q(`select public.erase_lead($1)`, [l]), { hint: 'admin_only' });
+  await db.asUser(u.admin, { aal: 'aal1' });
+  await expectError(() => db.q(`select public.erase_lead($1)`, [l]), { hint: 'mfa_required' });
+  await db.asUser(u.admin);
+  const acts = (await db.q(`select id from public.lead_activities where lead_id = $1`, [l])).map((r) => r.id);
+  assert.ok(acts.length >= 2);
+  await db.q(`select public.erase_lead($1)`, [l]);
+  await db.asSystem();
+  assert.equal((await db.q(`select id from public.leads where id = $1`, [l])).length, 0);
+  assert.equal((await db.q(`select id from public.notifications where id = $1`, [nid])).length, 0);
+  const left = await db.q(`select action, changed from public.audit_log
+                           where (table_name = 'leads' and row_id = $1) or row_id = any ($2) or (table_name = 'notifications' and row_id = $3)`,
+  [l, acts, nid]);
+  assert.deepEqual(left.map((r) => [r.action, r.changed]), [['ERASE', null]]);
+  const all = await db.q(`select changed::text c from public.audit_log`);
+  assert.ok(all.every((r) => !(r.c ?? '').includes('Erase Me') && !(r.c ?? '').includes('9444400001')), 'no copy of the data anywhere in the audit log');
 });
 
 test('makePatient helper sanity', async () => {

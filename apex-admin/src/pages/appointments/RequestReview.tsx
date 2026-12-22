@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { CalendarCheck, CalendarClock, CalendarDays, Clock, ExternalLink, Info, Mail, MessageCircle, Phone, Quote, Stethoscope, UserRound, Users, XCircle } from "lucide-react";
+import { CalendarCheck, CalendarClock, CalendarDays, Clock, ExternalLink, Info, Mail, MessageCircle, Phone, Quote, Send, Stethoscope, UserRound, Users, XCircle } from "lucide-react";
+import { useSendMessage, type SendMessageResult } from "@/features/notifications/useSendMessage";
+import { ManualSendDialog } from "@/features/notifications/ManualSendDialog";
 import type { AppointmentType, LeadRow } from "@/data/db";
 import {
   isDuplicatePhone,
@@ -230,6 +232,40 @@ function Review({ lead, onClose, onDone }: { lead: LeadRow; onClose: () => void;
     );
   };
 
+  // Website requests are no longer acknowledged automatically: staff send it once they've looked
+  // at the request (and only to the number on the enquiry).
+  const ack = useSendMessage();
+  const [ackResult, setAckResult] = useState<SendMessageResult | null>(null);
+  const sendAck = () =>
+    ack.mutate(
+      {
+        templateKey: "request_received",
+        leadId: lead.id,
+        variables: {
+          preferred_date: lead.preferred_date ? msgDate(lead.preferred_date) : "",
+          preferred_time: lead.preferred_time_window ?? "",
+        },
+      },
+      {
+        onSuccess: (r) => {
+          if (r.manual) setAckResult(r);
+          else toast({ title: "Acknowledgement sent", description: `WhatsApp to ${formatPhone(lead.phone_e164)}` });
+        },
+        onError: (e) => {
+          const hint = (e as { hint?: string } | null)?.hint;
+          toast({
+            tone: "error",
+            title:
+              hint === "recipient_not_allowed"
+                ? "This number can't receive messages from the clinic (not linked to this enquiry or opted out)."
+                : hint === "rate_limited"
+                  ? "Too many messages to this number recently. Try again later."
+                  : errorMessage(e),
+          });
+        },
+      },
+    );
+
   const doReject = (reason: string) =>
     reject.mutate(
       { leadId: lead.id, reason },
@@ -288,10 +324,16 @@ function Review({ lead, onClose, onDone }: { lead: LeadRow; onClose: () => void;
             <Mail size={14} /> Email
           </a>
         )}
+        {pending && (
+          <Button size="sm" variant="secondary" icon={Send} loading={ack.isPending} onClick={sendAck}>
+            Send acknowledgement
+          </Button>
+        )}
         <Button size="sm" variant="ghost" iconRight={ExternalLink} onClick={() => navigate(`/leads?id=${lead.id}`)}>
           Lead record
         </Button>
       </div>
+      <ManualSendDialog result={ackResult} onClose={() => setAckResult(null)} />
 
       <div className="rounded-xl bg-canvas px-4 py-4 ring-1 ring-inset ring-line/80">
         <DetailList items={details} />

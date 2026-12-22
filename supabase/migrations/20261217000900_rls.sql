@@ -114,10 +114,15 @@ create policy patients_update on public.patients for update to authenticated
   with check ((select public.has_role('owner', 'admin', 'receptionist', 'dermatologist')));
 
 grant select, insert, update, delete on public.patient_documents to authenticated;
+-- Soft-deleted documents (deleted_at set) are visible to owner/admin only.
+-- Hard delete of the metadata row: owner only.
 create policy patient_documents_select on public.patient_documents for select to authenticated
   using (
-    (select public.has_role('owner', 'admin', 'dermatologist'))
-    or ((select public.is_front_desk()) and not public.is_clinical_document_category(category))
+    (
+      (select public.has_role('owner', 'admin', 'dermatologist'))
+      or ((select public.is_front_desk()) and not public.is_clinical_document_category(category))
+    )
+    and (deleted_at is null or (select public.is_admin()))
   );
 create policy patient_documents_insert on public.patient_documents for insert to authenticated
   with check (
@@ -126,15 +131,18 @@ create policy patient_documents_insert on public.patient_documents for insert to
   );
 create policy patient_documents_update on public.patient_documents for update to authenticated
   using (
-    (select public.has_role('owner', 'admin', 'dermatologist'))
-    or ((select public.is_front_desk()) and not public.is_clinical_document_category(category))
+    (
+      (select public.has_role('owner', 'admin', 'dermatologist'))
+      or ((select public.is_front_desk()) and not public.is_clinical_document_category(category))
+    )
+    and deleted_at is null
   )
   with check (
     (select public.has_role('owner', 'admin', 'dermatologist'))
     or ((select public.is_front_desk()) and not public.is_clinical_document_category(category))
   );
 create policy patient_documents_delete on public.patient_documents for delete to authenticated
-  using ((select public.is_admin()));
+  using ((select public.has_role('owner')));
 
 -- ---------------------------------------------------------------------------
 -- Leads
@@ -193,8 +201,10 @@ create policy appointment_status_history_select on public.appointment_status_his
 -- Clinical
 -- ---------------------------------------------------------------------------
 grant select, insert, update, delete on public.consultations to authenticated;
+-- Owner/admin read clinical records only through open_consultation() /
+-- open_prescription(), which write the access log first (security review M2b).
 create policy consultations_select on public.consultations for select to authenticated
-  using ((select public.has_role('owner', 'admin', 'dermatologist')));
+  using ((select public.is_clinical()));
 create policy consultations_insert on public.consultations for insert to authenticated
   with check ((select public.is_clinical()) and dermatologist_id = (select auth.uid()));
 create policy consultations_update on public.consultations for update to authenticated
@@ -205,14 +215,14 @@ create policy consultations_delete on public.consultations for delete to authent
 
 grant select, insert on public.consultation_addenda to authenticated;
 create policy consultation_addenda_select on public.consultation_addenda for select to authenticated
-  using ((select public.has_role('owner', 'admin', 'dermatologist')));
+  using ((select public.is_clinical()));
 create policy consultation_addenda_insert on public.consultation_addenda for insert to authenticated
   with check ((select public.is_clinical()));
 
 grant select, insert, update, delete on public.prescriptions to authenticated;
 create policy prescriptions_select on public.prescriptions for select to authenticated
   using (
-    (select public.has_role('owner', 'admin', 'dermatologist'))
+    (select public.is_clinical())
     or ((select public.is_front_desk()) and status = 'final')
   );
 create policy prescriptions_insert on public.prescriptions for insert to authenticated
@@ -226,7 +236,7 @@ create policy prescriptions_delete on public.prescriptions for delete to authent
 grant select, insert, update, delete on public.prescription_items to authenticated;
 create policy prescription_items_select on public.prescription_items for select to authenticated
   using (
-    (select public.has_role('owner', 'admin', 'dermatologist'))
+    (select public.is_clinical())
     or (
       (select public.is_front_desk())
       and exists (select 1 from public.prescriptions p where p.id = prescription_id and p.status = 'final')
@@ -294,8 +304,10 @@ create policy packages_write on public.packages for all to authenticated
 grant select, insert, update on public.patient_packages to authenticated;
 create policy patient_packages_select on public.patient_packages for select to authenticated
   using ((select public.is_staff()));
+-- Packages are sold through sell_package() (creates the package and its invoice
+-- line together); only owner/admin may insert directly.
 create policy patient_packages_insert on public.patient_packages for insert to authenticated
-  with check ((select public.has_role('owner', 'admin', 'receptionist')));
+  with check ((select public.is_admin()));
 create policy patient_packages_update on public.patient_packages for update to authenticated
   using ((select public.has_role('owner', 'admin', 'receptionist')))
   with check ((select public.has_role('owner', 'admin', 'receptionist')));
@@ -366,6 +378,34 @@ create policy notifications_update on public.notifications for update to authent
   using ((select public.has_role('owner', 'admin', 'receptionist', 'dermatologist')))
   with check ((select public.has_role('owner', 'admin', 'receptionist', 'dermatologist')));
 
--- service_role (Edge Functions only; bypasses RLS) keeps full access.
+-- ---------------------------------------------------------------------------
+-- MFA (security review M5): RESTRICTIVE policies on every PHI table. A
+-- restrictive policy is AND-ed with the permissive ones above, so owner/admin/
+-- dermatologist sessions see and change nothing here until their JWT is aal2
+-- (unless clinic_settings.require_mfa is off). staff, staff_directory and
+-- clinic_settings stay readable at aal1 so the app can route to enrolment.
+-- ---------------------------------------------------------------------------
+do $$
+declare
+  t text;
+begin
+  foreach t in array array[
+    'patients', 'leads', 'lead_activities', 'appointments', 'appointment_status_history',
+    'consultations', 'consultation_addenda', 'prescriptions', 'prescription_items',
+    'patient_documents', 'invoices', 'invoice_items', 'payments', 'refunds',
+    'patient_packages', 'package_sessions', 'notifications', 'audit_log'
+  ] loop
+    execute format(
+      'create policy %I on public.%I as restrictive for all to authenticated using ((select public.mfa_ok())) with check ((select public.mfa_ok()))',
+      t || '_require_mfa', t
+    );
+  end loop;
+end;
+$$;
+
+-- service_role (Edge Functions only; bypasses RLS) keeps full access, except
+-- that nobody may rewrite or truncate the audit log.
 grant all on all tables in schema public to service_role;
 grant all on all sequences in schema public to service_role;
+revoke update, delete, truncate on public.audit_log from service_role;
+revoke truncate on all tables in schema public from authenticated, anon;

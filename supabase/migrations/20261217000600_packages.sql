@@ -23,6 +23,8 @@ create unique index packages_name_key on public.packages (lower(name));
 
 create trigger packages_updated_at before update on public.packages
   for each row execute function public.set_updated_at();
+create trigger packages_audit after insert or update or delete on public.packages
+  for each row execute function public.audit_row();
 
 alter table public.invoice_items
   add constraint invoice_items_package_id_fkey foreign key (package_id) references public.packages (id);

@@ -32,6 +32,10 @@ create table public.patients (
   merged_into uuid references public.patients (id),
   source public.lead_source not null default 'walk_in',
   admin_notes text check (admin_notes is null or length(admin_notes) <= 2000),
+  -- data-processing consent (DPDP): when, which notice version, through which channel
+  consent_at timestamptz,
+  consent_version text check (consent_version is null or length(consent_version) <= 40),
+  consent_channel text check (consent_channel is null or consent_channel ~ '^[a-z_]{1,40}$'),
   created_by uuid references public.staff (id),
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
@@ -116,6 +120,10 @@ create table public.patient_documents (
   notes text check (notes is null or length(notes) <= 500),
   uploaded_by uuid references public.staff (id),
   uploaded_at timestamptz not null default now(),
+  -- soft delete (delete_patient_document()); hidden from non-admins once set
+  deleted_at timestamptz,
+  deleted_by uuid references public.staff (id),
+  constraint patient_documents_deleted_consistent check ((deleted_at is null) = (deleted_by is null)),
   constraint patient_documents_path_format check (
     storage_path ~ ('^patients/[0-9a-f-]{36}/' || category::text || '/[0-9a-f-]{36}-[^/]{1,200}$')
   )
@@ -133,6 +141,8 @@ begin
       new.uploaded_by := auth.uid();
     end if;
     new.uploaded_at := now();
+    new.deleted_at := null;
+    new.deleted_by := null;
     -- the path must point at this patient's folder
     if split_part(new.storage_path, '/', 2) <> new.patient_id::text then
       raise exception 'storage_path must be under patients/<patient_id>/' using errcode = '23514', hint = 'bad_storage_path';
@@ -144,6 +154,11 @@ begin
        or new.file_name is distinct from old.file_name
        or (new.patient_id is distinct from old.patient_id and not public.is_privileged_context()) then
       raise exception 'Document metadata cannot be changed; upload a new document instead' using errcode = '42501';
+    end if;
+    -- soft delete only through delete_patient_document() (system context)
+    if (new.deleted_at is distinct from old.deleted_at or new.deleted_by is distinct from old.deleted_by)
+       and not public.is_privileged_context() then
+      raise exception 'Use delete_patient_document() to remove a document' using errcode = '42501', hint = 'forbidden';
     end if;
     new.uploaded_by := old.uploaded_by;
     new.uploaded_at := old.uploaded_at;
@@ -188,6 +203,7 @@ create table public.leads (
   follow_up_date date,
   patient_id uuid references public.patients (id),
   consent_at timestamptz,
+  consent_version text check (consent_version is null or length(consent_version) <= 40),
   archived_at timestamptz,
   created_by uuid references public.staff (id),
   created_at timestamptz not null default now(),
@@ -250,6 +266,7 @@ begin
     new.created_by := old.created_by;
     new.created_at := old.created_at;
     new.consent_at := old.consent_at;
+    new.consent_version := old.consent_version;
     if old.source = 'website' then
       new.source := old.source;  -- provenance of public enquiries is fixed
     end if;
@@ -277,6 +294,8 @@ create index lead_activities_lead_idx on public.lead_activities (lead_id, create
 
 create trigger lead_activities_created_by before insert or update on public.lead_activities
   for each row execute function public.stamp_actor('created_by');
+create trigger lead_activities_audit after insert or update or delete on public.lead_activities
+  for each row execute function public.audit_row();
 
 -- Status changes are written to the lead's activity history automatically.
 create or replace function public.leads_after_write()

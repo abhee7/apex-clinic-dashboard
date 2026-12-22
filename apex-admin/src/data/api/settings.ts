@@ -1,7 +1,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { db } from "@/lib/supabase";
 import { istToday } from "@/features/appointments/schedule";
-import { istDayRange } from "./common";
+import { fetchPage, istDayRange, safeTerm } from "./common";
 import type { ServiceCategory, Tables, TablesInsert, TablesUpdate } from "@/data/db";
 
 /*
@@ -15,10 +15,6 @@ export type HolidayRow = Tables<"clinic_holidays">;
 export type ServiceRow = Tables<"services">;
 export type TemplateRow = Tables<"message_templates">;
 
-/** Escape characters that have meaning inside a PostgREST or()/ilike filter. */
-function safeTerm(q: string) {
-  return q.replace(/[%_,().*\\]/g, " ").trim().slice(0, 60);
-}
 
 const NO_PERMISSION = "You don't have permission to change clinic settings. Ask an owner or administrator.";
 
@@ -136,10 +132,9 @@ export function useServicesList(f: ServiceFilters) {
       if (term) q = q.or(`name.ilike.%${term}%,description.ilike.%${term}%`);
       if (f.category !== "all") q = q.eq("category", f.category);
       if (f.status !== "all") q = q.eq("is_active", f.status === "active");
-      const from = (f.page - 1) * SERVICES_PAGE_SIZE;
-      const { data, count, error } = await q.order("category").order("name").range(from, from + SERVICES_PAGE_SIZE - 1);
-      if (error) throw error;
-      return { rows: (data ?? []) as ServiceRow[], total: count ?? 0 };
+      const ordered = q.order("category").order("name");
+      const r = await fetchPage<ServiceRow>((from, to) => ordered.range(from, to), f.page, SERVICES_PAGE_SIZE);
+      return { rows: r.rows, total: r.total };
     },
   });
 }

@@ -142,12 +142,106 @@ test('medication favourites are private to each dermatologist', async () => {
   assert.equal((await db.q(`select id from public.medication_favourites`)).length, 0);
 });
 
-test('log_access writes ACCESS audit rows for clinical reads', async () => {
-  await db.asUser(u.admin);
-  await db.q(`select public.log_access('consultations', $1, 'Quality review')`, [consultationId]);
+test('log_access writes ACCESS rows only for records the caller can read (L2)', async () => {
+  await db.asUser(u.derm2);
+  await db.q(`select public.log_access('consultations', $1, 'Continuity of care')`, [consultationId]);
   await expectError(() => db.q(`select public.log_access('staff', $1)`, [consultationId]), { code: '22023' });
+  await expectError(() => db.q(`select public.log_access('consultations', gen_random_uuid())`), { hint: 'not_found' });
+  // owner/admin no longer read consultations directly, so they cannot log them either
+  await db.asUser(u.admin);
+  await expectError(() => db.q(`select public.log_access('consultations', $1)`, [consultationId]), { hint: 'not_found' });
+  // receptionist cannot log (or probe the existence of) a consultation
+  await db.asUser(u.recep);
+  await expectError(() => db.q(`select public.log_access('consultations', $1)`, [consultationId]), { hint: 'not_found' });
+  await db.q(`select public.log_access('patients', $1, 'Front desk lookup')`, [patientId]);
+  await db.asUser(u.admin);
   const r = await db.one(`select actor_id, actor_role, action, changed from public.audit_log where action = 'ACCESS' and row_id = $1`, [consultationId]);
-  assert.equal(r.actor_id, u.admin);
-  assert.equal(r.actor_role, 'admin');
-  assert.equal(r.changed.purpose, 'Quality review');
+  assert.equal(r.actor_id, u.derm2);
+  assert.equal(r.actor_role, 'dermatologist');
+  assert.equal(r.changed.purpose, 'Continuity of care');
+});
+
+test('owner/admin read clinical records only through open_* RPCs, which log first (M2b)', async () => {
+  await db.asUser(u.admin);
+  assert.equal((await db.q(`select id from public.consultations`)).length, 0, 'no direct SELECT');
+  assert.equal((await db.q(`select id from public.prescriptions`)).length, 0);
+  assert.equal((await db.q(`select id from public.consultation_addenda`)).length, 0);
+  const before = (await db.one(`select count(*)::int n from public.audit_log where action = 'ACCESS' and table_name = 'consultations' and actor_id = $1`, [u.admin])).n;
+  const oc = (await db.one(`select public.open_consultation($1, 'Quality review') as r`, [consultationId])).r;
+  assert.equal(oc.consultation.id, consultationId);
+  assert.equal(oc.consultation.status, 'final');
+  assert.ok(oc.addenda.length >= 1);
+  const after = (await db.one(`select count(*)::int n from public.audit_log where action = 'ACCESS' and table_name = 'consultations' and actor_id = $1`, [u.admin])).n;
+  assert.equal(after, before + 1);
+  await expectError(() => db.q(`select public.open_consultation(gen_random_uuid())`), { hint: 'not_found' });
+
+  const rx = (await db.one(`select id from public.prescriptions where status = 'final' limit 1`).catch(() => null));
+  assert.equal(rx, undefined, 'admin cannot list prescriptions directly');
+  await db.asUser(u.derm);
+  const rxId = (await db.one(`select id from public.prescriptions where status = 'final' limit 1`)).id;
+  await db.asUser(u.admin);
+  const op = (await db.one(`select public.open_prescription($1) as r`, [rxId])).r;
+  assert.equal(op.prescription.id, rxId);
+  assert.ok(op.items.length >= 1);
+  assert.ok(await db.one(`select 1 from public.audit_log where action = 'ACCESS' and table_name = 'prescriptions' and row_id = $1 and actor_id = $2`, [rxId, u.admin]));
+
+  // MFA: an admin session without aal2 is refused
+  await db.asUser(u.admin, { aal: 'aal1' });
+  await expectError(() => db.q(`select public.open_consultation($1)`, [consultationId]), { hint: 'mfa_required' });
+  // receptionist/staff cannot open consultations
+  await db.asUser(u.recep);
+  await expectError(() => db.q(`select public.open_consultation($1)`, [consultationId]), { hint: 'forbidden' });
+  assert.equal((await db.one(`select public.open_prescription($1) as r`, [rxId])).r.prescription.status, 'final');
+  await db.asUser(u.staff);
+  await expectError(() => db.q(`select public.open_prescription($1)`, [rxId]), { hint: 'forbidden' });
+});
+
+test('consultation / prescription indexes: metadata only, owner/admin/dermatologist', async () => {
+  const CLINICAL = ['chief_complaint', 'diagnosis', 'clinical_notes', 'examination', 'treatment_plan', 'medical_history',
+    'allergies', 'general_instructions', 'medication_name', 'follow_up_advice'];
+  for (const key of ['owner', 'admin', 'derm']) {
+    await db.asUser(u[key]);
+    const ci = await db.q(`select * from public.list_consultation_index()`);
+    assert.ok(ci.length >= 1, `${key}: consultation index rows`);
+    assert.deepEqual(Object.keys(ci[0]).sort(), ['appointment_id', 'consulted_at', 'dermatologist_id', 'finalised_at', 'has_addenda',
+      'id', 'patient_id', 'patient_name', 'patient_no', 'status', 'total_count']);
+    assert.equal(Number(ci[0].total_count), ci.length);
+    const pi = await db.q(`select * from public.list_prescription_index()`);
+    assert.ok(pi.length >= 1, `${key}: prescription index rows`);
+    assert.deepEqual(Object.keys(pi[0]).sort(), ['consultation_id', 'created_at', 'dermatologist_id', 'finalised_at', 'id', 'item_count',
+      'patient_id', 'patient_name', 'patient_no', 'rx_no', 'status', 'total_count']);
+    for (const row of [...ci, ...pi]) for (const f of CLINICAL) assert.equal(f in row, false, `${f} not exposed`);
+  }
+  await db.asUser(u.owner);
+  const c = (await db.q(`select * from public.list_consultation_index($1, 'final')`, [patientId]));
+  assert.ok(c.some((r) => r.id === consultationId && r.has_addenda === true && r.patient_name === 'Clinical Patient'));
+  assert.equal((await db.q(`select * from public.list_consultation_index(p_status => 'draft', p_patient_id => $1)`, [patientId]))
+    .some((r) => r.id === consultationId), false);
+  const voided = await db.q(`select * from public.list_prescription_index(p_status => 'void')`);
+  assert.ok(voided.length >= 1 && voided.every((r) => r.status === 'void' && Number(r.item_count) >= 1));
+  // paging and total count
+  const page = await db.q(`select * from public.list_prescription_index(p_limit => 1)`);
+  assert.equal(page.length, 1);
+  assert.ok(Number(page[0].total_count) >= 2);
+  assert.equal((await db.q(`select * from public.list_consultation_index(p_from => current_date + 365)`)).length, 0);
+  await expectError(() => db.q(`select * from public.list_prescription_index(p_status => 'nope')`), { code: '22023' });
+  // listing logs nothing (no clinical content returned)
+  // refused for receptionist / staff, and without MFA
+  await db.asUser(u.recep);
+  await expectError(() => db.q(`select * from public.list_consultation_index()`), { hint: 'forbidden' });
+  await expectError(() => db.q(`select * from public.list_prescription_index()`), { hint: 'forbidden' });
+  await db.asUser(u.staff);
+  await expectError(() => db.q(`select * from public.list_consultation_index()`), { hint: 'forbidden' });
+  await db.asUser(u.owner, { aal: 'aal1' });
+  await expectError(() => db.q(`select * from public.list_prescription_index()`), { hint: 'mfa_required' });
+});
+
+test('L1: only the booked dermatologist can open the consultation', async () => {
+  const p = await makePatient(db, 'L1 Patient', '9800000077');
+  const a = await makeAppointment(db, { patientId: p, date: TUE, start: '17:00', end: '17:30' });
+  await db.q(`select public.set_appointment_status($1, 'checked_in')`, [a.id]);
+  await db.asUser(u.derm2);
+  await expectError(() => db.q(`insert into public.consultations (appointment_id) values ($1)`, [a.id]), { hint: 'not_your_appointment' });
+  await db.asUser(u.derm);
+  await db.q(`insert into public.consultations (appointment_id, chief_complaint) values ($1, 'Rash')`, [a.id]);
 });

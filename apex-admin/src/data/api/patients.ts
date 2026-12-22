@@ -1,7 +1,8 @@
 import { useQuery, useMutation, useQueryClient, keepPreviousData } from "@tanstack/react-query";
 import { db } from "@/lib/supabase";
 import { useAuth } from "@/auth";
-import { must, toE164 } from "@/data/api/common";
+import { fetchPage, must, toE164 } from "@/data/api/common";
+import { deletePatientDocument, documentUrl } from "@/data/api/security";
 import {
   PATIENT_DOCUMENTS_BUCKET,
   PATIENT_DOCUMENT_MAX_BYTES,
@@ -140,10 +141,8 @@ export function usePatientList(f: PatientListFilters) {
         default:
           q = q.order("created_at", { ascending: false });
       }
-      const start = (f.page - 1) * f.pageSize;
-      const res = await q.range(start, start + f.pageSize - 1);
-      if (res.error) throw res.error;
-      return { rows: (res.data ?? []) as PatientListRow[], total: res.count ?? 0 };
+      const r = await fetchPage<PatientListRow>((from, to) => q.range(from, to), f.page, f.pageSize);
+      return { rows: r.rows, total: r.total };
     },
   });
 }
@@ -465,14 +464,21 @@ export function usePatientPackages(patientId: string | null | undefined) {
 
 /* ---------------------------------------------------------------- documents */
 
-export type PatientDocument = Tables<"patient_documents">;
+/** Soft-delete columns (security review M8) may not be in the generated types yet. */
+export type PatientDocument = Tables<"patient_documents"> & { deleted_at?: string | null; deleted_by?: string | null };
 
-export function usePatientDocuments(patientId: string | null | undefined) {
+/**
+ * Documents of a patient. Soft-deleted documents are hidden by RLS from everyone but owner/admin;
+ * for them they are left out unless `includeDeleted` (the "Deleted" filter) is on.
+ */
+export function usePatientDocuments(patientId: string | null | undefined, includeDeleted = false) {
   return useQuery({
-    queryKey: ["patients", "documents", patientId],
+    queryKey: ["patients", "documents", patientId, includeDeleted],
     enabled: !!patientId,
-    queryFn: async () =>
-      must(await db().from("patient_documents").select("*").eq("patient_id", patientId!).order("uploaded_at", { ascending: false })) as PatientDocument[],
+    queryFn: async () => {
+      const rows = (must(await db().from("patient_documents").select("*").eq("patient_id", patientId!).order("uploaded_at", { ascending: false })) ?? []) as PatientDocument[];
+      return includeDeleted ? rows : rows.filter((d) => !d.deleted_at);
+    },
   });
 }
 
@@ -506,7 +512,8 @@ function uploadWithProgress(path: string, file: File, mime: string, token: strin
     xhr.setRequestHeader("Authorization", `Bearer ${token}`);
     xhr.setRequestHeader("apikey", anon);
     xhr.setRequestHeader("x-upsert", "false");
-    xhr.setRequestHeader("cache-control", "max-age=3600");
+    // Stored with the object and sent back on download: browsers/CDN must not keep patient files.
+    xhr.setRequestHeader("cache-control", "private, no-store");
     xhr.setRequestHeader("Content-Type", mime);
     xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(Math.round((e.loaded / e.total) * 100));
     xhr.onload = () => {
@@ -566,25 +573,19 @@ export function useUploadDocument() {
   });
 }
 
-/** Short-lived (60 s) signed URL for viewing/downloading a document. */
-export async function documentSignedUrl(doc: PatientDocument, download: boolean) {
-  const { data, error } = await db()
-    .storage.from(PATIENT_DOCUMENTS_BUCKET)
-    .createSignedUrl(doc.storage_path, 60, download ? { download: doc.file_name } : undefined);
-  if (error) throw error;
-  void db().rpc("log_access", { p_table: "patient_documents", p_row_id: doc.id, p_purpose: download ? "download" : "view" });
-  return data.signedUrl;
+/**
+ * Short-lived (60 s) link for viewing/downloading a document, from the `document-url` Edge Function.
+ * The function checks access under RLS and writes the access log server-side.
+ */
+export function documentSignedUrl(doc: PatientDocument, download: boolean) {
+  return documentUrl(doc.id, download);
 }
 
+/** Soft delete (delete_patient_document): hidden from everyone except owner/admin; the file is kept. */
 export function useDeleteDocument() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (doc: PatientDocument) => {
-      const { error: sErr } = await db().storage.from(PATIENT_DOCUMENTS_BUCKET).remove([doc.storage_path]);
-      if (sErr) throw sErr;
-      const { error } = await db().from("patient_documents").delete().eq("id", doc.id);
-      if (error) throw error;
-    },
+    mutationFn: async (doc: PatientDocument) => deletePatientDocument(doc.id),
     onSuccess: (_d, doc) => void qc.invalidateQueries({ queryKey: ["patients", "documents", doc.patient_id] }),
   });
 }

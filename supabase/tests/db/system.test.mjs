@@ -161,7 +161,21 @@ test('staff guards: owner role protected, no self-demotion, last owner kept', as
   await expectError(() => db.q(`update public.staff set role = 'owner' where id = $1`, [u.recep]), { hint: 'owner_only' });
   await expectError(() => db.q(`update public.staff set role = 'admin' where id = $1`, [u.owner]), { hint: 'owner_only' });
   await expectError(() => db.q(`update public.staff set is_active = false where id = $1`, [u.owner]), { hint: 'owner_only' });
-  await expectError(() => db.q(`update public.staff set role = 'staff' where id = $1`, [u.admin]), { hint: 'self_change' });
+  // L15: admin-role changes are owner-only (including an admin demoting themselves)
+  await expectError(() => db.q(`update public.staff set role = 'staff' where id = $1`, [u.admin]), { hint: 'owner_only' });
+  await expectError(() => db.q(`update public.staff set role = 'admin' where id = $1`, [u.recep]), { hint: 'owner_only' });
+  const admin2 = await db.createStaff('admin2', 'admin');
+  await db.asUser(u.admin);
+  await expectError(() => db.q(`update public.staff set is_active = false where id = $1`, [admin2]), { hint: 'owner_only' });
+  await expectError(() => db.q(`update public.staff set role = 'receptionist' where id = $1`, [admin2]), { hint: 'owner_only' });
+  await db.asSystem();
+  await db.q(`insert into auth.users (id, email) values ('cccccccc-cccc-4ccc-8ccc-cccccccccccc', 'new-admin@test.invalid')`);
+  await db.asUser(u.admin);
+  await expectError(() => db.q(`insert into public.staff (id, full_name, role, email) values ('cccccccc-cccc-4ccc-8ccc-cccccccccccc', 'New Admin', 'admin', 'new-admin@test.invalid')`), { hint: 'owner_only' });
+  await db.asUser(u.owner);
+  await db.q(`update public.staff set is_active = false where id = $1`, [admin2]);
+  await expectError(() => db.q(`update public.staff set role = 'admin' where id = $1`, [u.owner]), { hint: 'self_change' });
+  await db.asUser(u.admin);
   await db.q(`update public.staff set role = 'staff' where id = $1`, [u.recep]);
   await db.q(`update public.staff set role = 'receptionist' where id = $1`, [u.recep]);
   await db.asUser(u.owner);
@@ -193,7 +207,7 @@ test('merge_patients re-points records (incl. finalised ones) and freezes the me
   await db.q(`select public.merge_patients($1, $2)`, [keep, dup]);
   const m = await db.one(`select status, merged_into from public.patients where id = $1`, [dup]);
   assert.deepEqual(m, { status: 'merged', merged_into: keep });
-  assert.equal((await db.one(`select patient_id from public.consultations where id = $1`, [c])).patient_id, keep);
+  assert.equal((await db.one(`select (public.open_consultation($1) -> 'consultation' ->> 'patient_id') as patient_id`, [c])).patient_id, keep);
   assert.equal((await db.one(`select patient_id from public.appointments where id = $1`, [a.id])).patient_id, keep);
   assert.equal((await db.one(`select patient_id from public.invoices where id = $1`, [inv])).patient_id, keep);
   assert.equal((await db.one(`select alt_phone from public.patients where id = $1`, [keep])).alt_phone, '+919400000002');

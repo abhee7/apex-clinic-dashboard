@@ -1,6 +1,6 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { db } from "@/lib/supabase";
-import { must } from "@/data/api/common";
+import { fetchPage, must } from "@/data/api/common";
 import { PAGE_SIZE, type PatientBrief } from "@/data/api/billing";
 import type { PatientPackageStatus, Tables, TablesInsert, TablesUpdate } from "@/data/db";
 import { addDays, istToday, safeTerm } from "@/features/billing/format";
@@ -103,10 +103,8 @@ export function usePatientPackages(f: { filter: SoldFilter; q: string; page: num
       if (ids) q = q.in("patient_id", ids);
       if (f.patientId) q = q.eq("patient_id", f.patientId);
       const order = f.filter === "expiring" ? q.order("expires_on", { ascending: true }) : q.order("purchased_on", { ascending: false }).order("created_at", { ascending: false });
-      const from = (f.page - 1) * PAGE_SIZE;
-      const { data, error, count } = await order.range(from, from + PAGE_SIZE - 1);
-      if (error) throw error;
-      return { rows: (data ?? []) as unknown as PatientPackageRow[], total: count ?? 0 };
+      const r = await fetchPage<PatientPackageRow>((from, to) => order.range(from, to), f.page, PAGE_SIZE);
+      return { rows: r.rows, total: r.total };
     },
   });
 }

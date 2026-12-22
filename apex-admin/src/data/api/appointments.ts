@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { db } from "@/lib/supabase";
-import { istDayRange, must } from "./common";
+import { fetchPage, istDayRange, must, safeTerm } from "./common";
 import type {
   AppointmentRow,
   AppointmentStatus,
@@ -383,10 +383,8 @@ export function useRescheduleAppointment() {
 export type PatientLite = Pick<PatientRow, "id" | "patient_no" | "full_name" | "phone_e164" | "status" | "gender" | "age_years" | "date_of_birth" | "created_at">;
 const PATIENT_LITE = "id, patient_no, full_name, phone_e164, status, gender, age_years, date_of_birth, created_at";
 
-/** Strip characters that have meaning in PostgREST or()/ilike filters. */
-export function safeTerm(q: string) {
-  return q.replace(/[%_,().*\\:"']/g, " ").replace(/\s+/g, " ").trim().slice(0, 60);
-}
+/** Shared search sanitiser (re-exported for older imports). */
+export { safeTerm };
 
 export function usePatientSearch(query: string) {
   const term = safeTerm(query);
@@ -503,13 +501,9 @@ export function useRequestQueue(opts: { search: string; page: number; pageSize: 
         const phone = digits.length >= 4 ? `,phone_e164.ilike.%${digits.slice(-10)}%` : "";
         q = q.or(`full_name.ilike.%${term}%,lead_no.ilike.%${term}%,enquiry_ref.ilike.%${term}%,concern.ilike.%${term}%${phone}`);
       }
-      const from = (opts.page - 1) * opts.pageSize;
-      const res = await q
-        .order("preferred_date", { ascending: true, nullsFirst: false })
-        .order("created_at", { ascending: true })
-        .range(from, from + opts.pageSize - 1);
-      if (res.error) throw res.error;
-      return { rows: (res.data ?? []) as LeadRow[], count: res.count ?? 0 };
+      const ordered = q.order("preferred_date", { ascending: true, nullsFirst: false }).order("created_at", { ascending: true });
+      const r = await fetchPage<LeadRow>((from, to) => ordered.range(from, to), opts.page, opts.pageSize);
+      return { rows: r.rows, count: r.total };
     },
   });
 }

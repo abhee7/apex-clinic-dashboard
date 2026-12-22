@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { db, errorMessage } from "@/lib/supabase";
 import type { Json, NotificationStatus, WhatsappSendResponse } from "@/data/db";
 import { EDGE_FUNCTIONS } from "@/data/db";
+import { whatsappHref } from "@/lib/contact";
 
 /*
  * One path for every patient message (appointment confirmations, reminders, prescriptions, receipts).
@@ -30,10 +31,7 @@ export interface SendMessageResult {
   error?: string | null;
 }
 
-function waUrl(phoneE164: string, text: string) {
-  const digits = phoneE164.replace(/\D/g, "");
-  return `https://wa.me/${digits}?text=${encodeURIComponent(text)}`;
-}
+const waUrl = (phoneE164: string, text: string) => whatsappHref(phoneE164, text);
 
 export function useSendMessage() {
   const qc = useQueryClient();

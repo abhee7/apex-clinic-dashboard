@@ -1,7 +1,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { db } from "@/lib/supabase";
 import { addDaysISO } from "@/lib/dates";
-import { istDayRange } from "./common";
+import { fetchPage, istDayRange, safeTerm } from "./common";
 import { EDGE_FUNCTIONS, type AppointmentStatus, type StaffAdminRequest, type StaffAdminResponse, type StaffRole, type Tables, type TablesUpdate } from "@/data/db";
 
 /*
@@ -20,10 +20,8 @@ export type StaffDirectoryRow = { id: string; full_name: string; role: StaffRole
 
 export const STAFF_PAGE_SIZE = 20;
 
-/** Escape characters that have meaning inside a PostgREST or()/ilike filter. */
-export function safeTerm(q: string) {
-  return q.replace(/[%_,().*\\]/g, " ").trim().slice(0, 60);
-}
+/** Shared search sanitiser (re-exported for older imports). */
+export { safeTerm };
 
 /** Invalidate every cached query whose key mentions staff (this module and other modules' directories). */
 function invalidateStaff(qc: QueryClient) {
@@ -106,13 +104,9 @@ export function useStaffList(f: StaffFilters) {
       if (term) q = q.or(`full_name.ilike.%${term}%,email.ilike.%${term}%,phone.ilike.%${term}%,registration_no.ilike.%${term}%`);
       if (f.role !== "all") q = q.eq("role", f.role);
       if (f.status !== "all") q = q.eq("is_active", f.status === "active");
-      const from = (f.page - 1) * STAFF_PAGE_SIZE;
-      const { data, count, error } = await q
-        .order("is_active", { ascending: false })
-        .order("full_name")
-        .range(from, from + STAFF_PAGE_SIZE - 1);
-      if (error) throw error;
-      return { rows: (data ?? []) as StaffRow[], total: count ?? 0 };
+      const ordered = q.order("is_active", { ascending: false }).order("full_name");
+      const r = await fetchPage<StaffRow>((from, to) => ordered.range(from, to), f.page, STAFF_PAGE_SIZE);
+      return { rows: r.rows, total: r.total };
     },
   });
 }

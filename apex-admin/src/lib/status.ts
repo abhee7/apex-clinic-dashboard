@@ -1,6 +1,50 @@
-/* Shared colour vocabulary. Module-specific status → tone maps live next to each module's labels. */
+/* Shared colour vocabulary, plus the status label/tone maps used by more than one module. */
+import type { AppointmentStatus, InvoiceStatus, PatientPackageStatus } from "@/data/db";
 
 export type BadgeTone = "neutral" | "teal" | "sage" | "champagne" | "navy" | "rose" | "amber" | "sky" | "violet";
+
+/* ---------------------------------------------------------------- statuses (one source of truth) */
+
+export const APPOINTMENT_STATUS_LABEL: Record<AppointmentStatus, string> = {
+  requested: "Requested",
+  confirmed: "Confirmed",
+  checked_in: "Checked in",
+  in_consultation: "In consultation",
+  completed: "Completed",
+  cancelled: "Cancelled",
+  rejected: "Rejected",
+  no_show: "No-show",
+};
+export const APPOINTMENT_STATUS_TONE: Record<AppointmentStatus, BadgeTone> = {
+  requested: "amber",
+  confirmed: "teal",
+  checked_in: "violet",
+  in_consultation: "sky",
+  completed: "sage",
+  cancelled: "neutral",
+  rejected: "neutral",
+  no_show: "rose",
+};
+
+export const INVOICE_STATUS_LABEL: Record<InvoiceStatus, string> = {
+  draft: "Draft",
+  issued: "Unpaid",
+  partially_paid: "Part paid",
+  paid: "Paid",
+  void: "Void",
+  refunded: "Refunded",
+};
+export const INVOICE_STATUS_TONE: Record<InvoiceStatus, BadgeTone> = {
+  draft: "neutral",
+  issued: "amber",
+  partially_paid: "champagne",
+  paid: "sage",
+  void: "neutral",
+  refunded: "violet",
+};
+
+export const PACKAGE_STATUS_LABEL: Record<PatientPackageStatus, string> = { active: "Active", completed: "Completed", expired: "Expired", cancelled: "Cancelled" };
+export const PACKAGE_STATUS_TONE: Record<PatientPackageStatus, BadgeTone> = { active: "teal", completed: "sage", expired: "rose", cancelled: "neutral" };
 
 /** Calendar tones a dermatologist can pick (staff.calendar_tone). */
 export type Tone = "teal" | "sage" | "champagne" | "navy" | "rose" | "sky";

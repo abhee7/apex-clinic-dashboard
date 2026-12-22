@@ -381,29 +381,8 @@ export const APPOINTMENT_STATUSES: readonly AppointmentStatus[] = [
   "no_show",
 ];
 
-export const APPOINTMENT_STATUS_LABEL: Record<AppointmentStatus, string> = {
-  requested: "Requested",
-  confirmed: "Confirmed",
-  checked_in: "Checked in",
-  in_consultation: "In consultation",
-  completed: "Completed",
-  cancelled: "Cancelled",
-  rejected: "Rejected",
-  no_show: "No-show",
-};
-
-export type StatusTone = "neutral" | "teal" | "sage" | "champagne" | "navy" | "rose" | "amber" | "sky" | "violet";
-
-export const APPOINTMENT_STATUS_TONE: Record<AppointmentStatus, StatusTone> = {
-  requested: "amber",
-  confirmed: "teal",
-  checked_in: "violet",
-  in_consultation: "sky",
-  completed: "sage",
-  cancelled: "neutral",
-  rejected: "neutral",
-  no_show: "rose",
-};
+export { APPOINTMENT_STATUS_LABEL, APPOINTMENT_STATUS_TONE } from "@/lib/status";
+export type { BadgeTone as StatusTone } from "@/lib/status";
 
 /** Legal transitions (mirror of appointment_transition_allowed() in the DB). */
 export const NEXT_STATUSES: Record<AppointmentStatus, AppointmentStatus[]> = {

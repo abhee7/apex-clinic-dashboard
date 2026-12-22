@@ -9,7 +9,7 @@
 // (invite, ban/unban) and for the extra audit entries describing them.
 import { corsHeaders, isAllowedRedirect, parseAllowedOrigins } from "../_shared/cors.ts";
 import { env, isJsonContentType, json, readJson } from "../_shared/http.ts";
-import { adminClient, auditEvent, getCaller, type StaffRole, userClient } from "../_shared/supabase.ts";
+import { adminClient, auditEvent, callerMfaOk, getCaller, type StaffRole, userClient } from "../_shared/supabase.ts";
 
 const ALLOWED = parseAllowedOrigins(env("ALLOWED_ORIGINS"));
 const CORS = { methods: "POST, OPTIONS", headers: "authorization, x-client-info, apikey, content-type" };
@@ -35,6 +35,9 @@ Deno.serve(async (req) => {
   if (caller.role !== "owner" && caller.role !== "admin") {
     return json({ ok: false, error: "Only an owner or admin can manage staff" }, 403, cors);
   }
+  if (!(await callerMfaOk(caller))) {
+    return json({ ok: false, error: "Two-factor authentication is required to manage staff", code: "mfa_required" }, 403, cors);
+  }
 
   const parsed = await readJson(req, 4_000);
   if (!parsed.ok) return json({ ok: false, error: parsed.error }, parsed.status, cors);
@@ -50,7 +53,9 @@ Deno.serve(async (req) => {
       if (!email || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return json({ ok: false, error: "Enter a valid email" }, 400, cors);
       if (!fullName) return json({ ok: false, error: "Enter the staff member's name" }, 400, cors);
       if (!ROLES.includes(role)) return json({ ok: false, error: "Choose a valid role" }, 400, cors);
-      if (role === "owner" && caller.role !== "owner") return json({ ok: false, error: "Only an owner can invite another owner" }, 403, cors);
+      if ((role === "owner" || role === "admin") && caller.role !== "owner") {
+        return json({ ok: false, error: "Only an owner can invite an owner or admin" }, 403, cors);
+      }
       if (!redirectTo || !isAllowedRedirect(redirectTo, ALLOWED)) {
         return json({ ok: false, error: "redirect_to must be the admin app URL on an allowed origin" }, 400, cors);
       }
@@ -87,6 +92,10 @@ Deno.serve(async (req) => {
       const id = str(b.staff_id, 36);
       const role = b.role as StaffRole;
       if (!id || !UUID.test(id) || !ROLES.includes(role)) return json({ ok: false, error: "Invalid request" }, 400, cors);
+      // granting/removing owner or admin is owner-only (also enforced by the staff guard trigger)
+      if ((role === "owner" || role === "admin") && caller.role !== "owner") {
+        return json({ ok: false, error: "Only an owner can grant the owner or admin role" }, 403, cors);
+      }
       const { data, error } = await asCaller.from("staff").update({ role }).eq("id", id).select("id").maybeSingle();
       if (error) return json({ ok: false, error: error.message }, 400, cors);
       if (!data) return json({ ok: false, error: "Staff member not found" }, 404, cors);

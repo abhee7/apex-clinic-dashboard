@@ -1,4 +1,5 @@
 // Small HTTP helpers shared by the Edge Functions (Deno runtime).
+import { readStreamCapped } from "./net.ts";
 
 export function json(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(body), {
@@ -18,14 +19,21 @@ export function requireEnv(name: string): string {
   return v;
 }
 
-/** Reads a JSON body with a size cap; returns undefined when it is not valid JSON. */
-export async function readJson(req: Request, maxBytes: number): Promise<{ ok: true; value: unknown } | { ok: false; status: number; error: string }> {
+/** Reads the raw body with a streaming byte cap (Content-Length is not trusted). */
+export async function readTextCapped(req: Request, maxBytes: number): Promise<{ ok: true; text: string } | { ok: false; status: number; error: string }> {
   const len = Number(req.headers.get("content-length") ?? "0");
-  if (len > maxBytes) return { ok: false, status: 413, error: "Request too large" };
-  const text = await req.text();
-  if (new TextEncoder().encode(text).length > maxBytes) return { ok: false, status: 413, error: "Request too large" };
+  if (Number.isFinite(len) && len > maxBytes) return { ok: false, status: 413, error: "Request too large" };
+  const text = await readStreamCapped(req.body, maxBytes);
+  if (text === null) return { ok: false, status: 413, error: "Request too large" };
+  return { ok: true, text };
+}
+
+/** Reads a JSON body with a streaming size cap. */
+export async function readJson(req: Request, maxBytes: number): Promise<{ ok: true; value: unknown } | { ok: false; status: number; error: string }> {
+  const raw = await readTextCapped(req, maxBytes);
+  if (!raw.ok) return raw;
   try {
-    return { ok: true, value: JSON.parse(text) };
+    return { ok: true, value: JSON.parse(raw.text) };
   } catch {
     return { ok: false, status: 400, error: "Invalid JSON" };
   }

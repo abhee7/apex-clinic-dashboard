@@ -3,6 +3,7 @@ import { Download, Eye, FileImage, FileText, FolderOpen, Loader2, Trash2, Upload
 import { Badge, Button, ConfirmDialog, EmptyState, Field, Input, Select, Skeleton, useToast } from "@/components/ui";
 import { useAuth } from "@/auth";
 import { errorMessage } from "@/lib/supabase";
+import { can } from "@/lib/permissions";
 import { cn } from "@/lib/utils";
 import { NON_CLINICAL_DOCUMENT_CATEGORIES, PATIENT_DOCUMENT_MIME_TYPES, type DocumentCategory, type PatientRow } from "@/data/db";
 import {
@@ -21,11 +22,18 @@ const ACCEPT = [...PATIENT_DOCUMENT_MIME_TYPES, ".heic", ".pdf", ".jpg", ".jpeg"
 export function DocumentsTab({ patient }: { patient: PatientRow }) {
   const { role } = useAuth();
   const toast = useToast();
-  const docs = usePatientDocuments(patient.id);
+  const isAdmin = role === "owner" || role === "admin";
+  const [showDeleted, setShowDeleted] = useState(false);
+  const docs = usePatientDocuments(patient.id, isAdmin && showDeleted);
   const staff = useStaffDirectory();
   const upload = useUploadDocument();
   const del = useDeleteDocument();
-  const isAdmin = role === "owner" || role === "admin";
+  // Soft delete: owner/admin and dermatologists; the front desk only for non-clinical categories.
+  const canDelete = (d: PatientDocument) =>
+    !d.deleted_at &&
+    patient.status !== "merged" &&
+    can(role, "document.delete") &&
+    (role !== "receptionist" || NON_CLINICAL_DOCUMENT_CATEGORIES.includes(d.category));
   const categories = useMemo<DocumentCategory[]>(
     () => (role === "receptionist" ? [...NON_CLINICAL_DOCUMENT_CATEGORIES] : role === "staff" ? [] : DOCUMENT_CATEGORIES),
     [role],
@@ -153,6 +161,13 @@ export function DocumentsTab({ patient }: { patient: PatientRow }) {
         </section>
       )}
 
+      {isAdmin && (
+        <label className="flex w-fit cursor-pointer items-center gap-2 text-[12.5px] text-ink-600">
+          <input type="checkbox" className="h-3.5 w-3.5 accent-brand-600" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} />
+          Show deleted documents
+        </label>
+      )}
+
       {docs.isLoading ? (
         <div className="space-y-2">
           {Array.from({ length: 3 }).map((_, i) => (
@@ -173,7 +188,7 @@ export function DocumentsTab({ patient }: { patient: PatientRow }) {
           {docs.data.map((d) => {
             const Icon = d.mime === "application/pdf" ? FileText : FileImage;
             return (
-              <li key={d.id} className="flex items-center gap-3 bg-white px-4 py-3">
+              <li key={d.id} className={cn("flex items-center gap-3 bg-white px-4 py-3", d.deleted_at && "bg-muted/60 opacity-70")}>
                 <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-muted text-ink-600">
                   <Icon size={16} />
                 </span>
@@ -187,6 +202,11 @@ export function DocumentsTab({ patient }: { patient: PatientRow }) {
                     {d.notes ? ` · ${d.notes}` : ""}
                   </p>
                 </div>
+                {d.deleted_at && (
+                  <Badge tone="rose" size="sm">
+                    Deleted {clinicDateTime(d.deleted_at)}
+                  </Badge>
+                )}
                 <Badge tone={NON_CLINICAL_DOCUMENT_CATEGORIES.includes(d.category) ? "sky" : "violet"} size="sm">
                   {DOCUMENT_CATEGORY_LABEL[d.category]}
                 </Badge>
@@ -209,7 +229,7 @@ export function DocumentsTab({ patient }: { patient: PatientRow }) {
                     disabled={!!opening}
                     onClick={() => void open(d, true)}
                   />
-                  {isAdmin && (
+                  {canDelete(d) && (
                     <Button
                       size="icon-sm"
                       variant="ghost"
@@ -233,7 +253,11 @@ export function DocumentsTab({ patient }: { patient: PatientRow }) {
         onClose={() => setDeleting(null)}
         danger
         title="Delete this document?"
-        description={deleting ? `“${deleting.file_name}” will be permanently removed from storage. This can't be undone.` : undefined}
+        description={
+          deleting
+            ? `“${deleting.file_name}” will be removed from the patient's documents. It stays recoverable for the clinic owner/administrator for the retention period, and the deletion is recorded in the audit log.`
+            : undefined
+        }
         confirmLabel="Delete document"
         onConfirm={() => {
           const d = deleting;

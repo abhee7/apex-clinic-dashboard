@@ -1,13 +1,15 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { Building2, Clock, FileText, Globe2, IndianRupee, Mail, MapPin, Phone, Receipt, Timer } from "lucide-react";
+import { Building2, Clock, FileText, Globe2, IndianRupee, Mail, MapPin, Phone, Receipt, ShieldCheck, Timer } from "lucide-react";
 import { useUpdateClinicSettings, type ClinicSettingsRow } from "@/data/api/settings";
+import type { TablesUpdate } from "@/data/db";
+import { useAuth } from "@/auth";
 import { errorMessage } from "@/lib/supabase";
 import { formatINR } from "@/lib/utils";
 import { formatDateTimeIST } from "@/pages/staff/staffUtils";
-import { Card, CardBody, CardHeader, Field, Input, Select, Textarea, useToast } from "@/components/ui";
+import { Card, CardBody, CardHeader, ConfirmDialog, Field, Input, Select, Switch, Textarea, useToast } from "@/components/ui";
 import { SaveBar } from "./SaveBar";
 
 const GSTIN_RE = /^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
@@ -76,6 +78,50 @@ function fyLabel(d = new Date()) {
   return `${start}-${String((start + 1) % 100).padStart(2, "0")}`;
 }
 
+/**
+ * clinic_settings.require_mfa (security review M5): owner/admin/dermatologist accounts must use
+ * two-step sign-in. Only the owner can change it; turning it off is confirmed first.
+ */
+function MfaPolicyCard({ settings }: { settings: ClinicSettingsRow }) {
+  const { role } = useAuth();
+  const toast = useToast();
+  const update = useUpdateClinicSettings();
+  const [confirmOff, setConfirmOff] = useState(false);
+  const required = (settings as ClinicSettingsRow & { require_mfa?: boolean }).require_mfa !== false;
+  if (role !== "owner") return null;
+  const apply = (on: boolean) =>
+    update.mutate({ require_mfa: on } as TablesUpdate<"clinic_settings">, {
+      onSuccess: () =>
+        toast({
+          title: on ? "Two-step sign-in required" : "Two-step sign-in no longer required",
+          description: on ? "Owner, admin and dermatologist accounts will be asked to set it up at their next sign-in." : "Staff can still keep their authenticators.",
+        }),
+      onError: (e) => toast({ tone: "error", title: "Couldn't change the setting", description: errorMessage(e) }),
+    });
+  return (
+    <Card>
+      <CardHeader title="Sign-in security" subtitle="Applies to accounts that can see clinical or administrative data." icon={ShieldCheck} />
+      <CardBody>
+        <Switch
+          checked={required}
+          onChange={(on) => (on ? apply(true) : setConfirmOff(true))}
+          label="Require two-step sign-in for owner, admin and dermatologist accounts"
+          description="A code from an authenticator app after the password. The database refuses patient data to these accounts without it."
+        />
+      </CardBody>
+      <ConfirmDialog
+        open={confirmOff}
+        onClose={() => setConfirmOff(false)}
+        danger
+        title="Stop requiring two-step sign-in?"
+        description="Anyone who learns an owner, admin or dermatologist password could then read patient and clinical records. Only turn this off temporarily, for example while a doctor replaces a lost phone."
+        confirmLabel="Turn off"
+        onConfirm={() => apply(false)}
+      />
+    </Card>
+  );
+}
+
 export function ClinicTab({ settings }: { settings: ClinicSettingsRow }) {
   const toast = useToast();
   const update = useUpdateClinicSettings();
@@ -137,6 +183,7 @@ export function ClinicTab({ settings }: { settings: ClinicSettingsRow }) {
     <form onSubmit={handleSubmit(save)} noValidate>
       <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_340px] xl:gap-6">
         <div className="space-y-5">
+          <MfaPolicyCard settings={settings} />
           <Card>
             <CardHeader title="Clinic profile" subtitle="Printed on invoices, prescriptions and used in patient messages." icon={Building2} />
             <CardBody>

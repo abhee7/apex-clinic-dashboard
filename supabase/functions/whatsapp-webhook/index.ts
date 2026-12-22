@@ -4,7 +4,8 @@
 //   POST (X-Hub-Signature-256 verified with WHATSAPP_APP_SECRET)    -> updates notification statuses
 // Inbound customer messages are not stored (out of scope); only statuses of
 // messages this clinic sent are recorded.
-import { env, json } from "../_shared/http.ts";
+import { env, json, readTextCapped } from "../_shared/http.ts";
+import { timingSafeEqual } from "../_shared/net.ts";
 import { adminClient } from "../_shared/supabase.ts";
 import { extractStatuses, nextStatus, verifyHubSignature } from "../_shared/whatsapp.ts";
 
@@ -16,7 +17,7 @@ Deno.serve(async (req) => {
   if (req.method === "GET") {
     const verify = env("WHATSAPP_WEBHOOK_VERIFY_TOKEN");
     if (!verify) return new Response("Webhook awaiting configuration", { status: 503 });
-    if (url.searchParams.get("hub.mode") === "subscribe" && url.searchParams.get("hub.verify_token") === verify) {
+    if (url.searchParams.get("hub.mode") === "subscribe" && timingSafeEqual(url.searchParams.get("hub.verify_token") ?? "", verify)) {
       return new Response(url.searchParams.get("hub.challenge") ?? "", { status: 200, headers: { "Content-Type": "text/plain" } });
     }
     return new Response("Forbidden", { status: 403 });
@@ -27,8 +28,10 @@ Deno.serve(async (req) => {
   const secret = env("WHATSAPP_APP_SECRET");
   if (!secret) return new Response("Webhook awaiting configuration", { status: 503 });
 
-  const raw = await req.text();
-  if (raw.length > MAX_BODY) return new Response("Too large", { status: 413 });
+  // streaming byte cap: stop reading as soon as the limit is exceeded
+  const body = await readTextCapped(req, MAX_BODY);
+  if (!body.ok) return new Response("Too large", { status: 413 });
+  const raw = body.text;
   if (!(await verifyHubSignature(raw, req.headers.get("x-hub-signature-256"), secret))) {
     return new Response("Invalid signature", { status: 401 });
   }

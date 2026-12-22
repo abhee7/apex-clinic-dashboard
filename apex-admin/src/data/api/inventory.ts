@@ -1,6 +1,6 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { db } from "@/lib/supabase";
-import { must } from "@/data/api/common";
+import { fetchPage, must } from "@/data/api/common";
 import { PAGE_SIZE } from "@/data/api/billing";
 import type { InventoryCategory, ReportInventory, StockReason, Tables, TablesInsert, Views } from "@/data/db";
 import { addDays, istToday, safeTerm } from "@/features/billing/format";
@@ -34,10 +34,10 @@ export function useInventoryItems(f: { q: string; category: InventoryCategory | 
       if (term.length >= 1) q = q.or(`name.ilike.%${term}%,sku.ilike.%${term}%`);
       if (f.category !== "all") q = q.eq("category", f.category);
       if (f.active !== "all") q = q.eq("is_active", f.active === "active");
-      const from = (f.page - 1) * PAGE_SIZE;
-      const { data, error, count } = await q.order("name").range(from, from + PAGE_SIZE - 1);
-      if (error) throw error;
-      const items = data ?? [];
+      const ordered = q.order("name");
+      const page = await fetchPage<ItemRow>((from, to) => ordered.range(from, to), f.page, PAGE_SIZE);
+      const items = page.rows;
+      const count = page.total;
       const stock = items.length ? (must(await s.from("stock_on_hand").select("item_id, qty_on_hand, expiry_date").in("item_id", items.map((i) => i.id))) ?? []) : [];
       const rows: ItemWithStock[] = items.map((i) => {
         const mine = stock.filter((b) => b.item_id === i.id && Number(b.qty_on_hand) > 0);
@@ -54,10 +54,9 @@ export function useLowStock(page: number) {
     queryKey: ["inventory", "low", page],
     placeholderData: keepPreviousData,
     queryFn: async () => {
-      const from = (page - 1) * PAGE_SIZE;
-      const { data, error, count } = await db().from("inventory_low_stock").select("*", { count: "exact" }).order("name").range(from, from + PAGE_SIZE - 1);
-      if (error) throw error;
-      return { rows: data ?? [], total: count ?? 0 };
+      const q = db().from("inventory_low_stock").select("*", { count: "exact" }).order("name");
+      const r = await fetchPage<Views<"inventory_low_stock">>((from, to) => q.range(from, to), page, PAGE_SIZE);
+      return { rows: r.rows, total: r.total };
     },
   });
 }
@@ -68,17 +67,15 @@ export function useNearExpiry(page: number) {
     queryKey: ["inventory", "near-expiry", page],
     placeholderData: keepPreviousData,
     queryFn: async () => {
-      const from = (page - 1) * PAGE_SIZE;
-      const { data, error, count } = await db()
+      const q = db()
         .from("stock_on_hand")
         .select("*", { count: "exact" })
         .gt("qty_on_hand", 0)
         .lte("expiry_date", addDays(istToday(), 60))
         .order("expiry_date")
-        .order("batch_no")
-        .range(from, from + PAGE_SIZE - 1);
-      if (error) throw error;
-      return { rows: data ?? [], total: count ?? 0 };
+        .order("batch_no");
+      const r = await fetchPage<StockRow>((from, to) => q.range(from, to), page, PAGE_SIZE);
+      return { rows: r.rows, total: r.total };
     },
   });
 }
@@ -144,10 +141,9 @@ export function useMovements(f: { itemId?: string | null; reason: StockReason | 
       if (f.reason !== "all") q = q.eq("reason", f.reason);
       if (f.from) q = q.gte("moved_at", new Date(`${f.from}T00:00:00+05:30`).toISOString());
       if (f.to) q = q.lte("moved_at", new Date(`${f.to}T23:59:59.999+05:30`).toISOString());
-      const from = (f.page - 1) * size;
-      const { data, error, count } = await q.order("moved_at", { ascending: false }).range(from, from + size - 1);
-      if (error) throw error;
-      return { rows: (data ?? []) as unknown as MovementRow[], total: count ?? 0 };
+      const ordered = q.order("moved_at", { ascending: false });
+      const r = await fetchPage<MovementRow>((from, to) => ordered.range(from, to), f.page, size);
+      return { rows: r.rows, total: r.total };
     },
   });
 }

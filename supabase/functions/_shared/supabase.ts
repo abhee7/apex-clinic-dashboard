@@ -47,6 +47,16 @@ export async function getCaller(req: Request, admin: SupabaseClient): Promise<Ca
   return { userId: staff.id as string, role: staff.role as StaffRole, fullName: staff.full_name as string, authorization };
 }
 
+/**
+ * True when the caller's session satisfies the clinic MFA rule (aal2 for
+ * owner/admin/dermatologist while clinic_settings.require_mfa is on), as
+ * evaluated by public.mfa_ok() with the caller's own JWT.
+ */
+export async function callerMfaOk(caller: Caller): Promise<boolean> {
+  const { data, error } = await userClient(caller.authorization).rpc("mfa_ok");
+  return !error && data === true;
+}
+
 /** Writes an audit_log row for actions that happen outside Postgres (Auth admin calls). */
 export async function auditEvent(
   admin: SupabaseClient,

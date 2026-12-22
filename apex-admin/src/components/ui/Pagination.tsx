@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { cn, formatNumber } from "@/lib/utils";
 import { Button } from "./Button";
@@ -23,8 +24,13 @@ export function Pagination({
   noun?: string;
   className?: string;
 }) {
-  if (total === 0) return null;
   const pages = Math.max(1, Math.ceil(total / pageSize));
+  // The list shrank under us (rows removed, filters, another user's change): move to the last page.
+  const outOfRange = total > 0 && page > pages;
+  useEffect(() => {
+    if (outOfRange) onChange(pages);
+  }, [outOfRange, pages, onChange]);
+  if (total === 0) return null;
   const from = (page - 1) * pageSize + 1;
   const to = Math.min(total, page * pageSize);
   const nums = pageWindow(page, pages);

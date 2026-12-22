@@ -126,9 +126,13 @@ export class TestDb {
     await this.pg.exec(`reset role; select set_config('request.jwt.claims', '', false);`);
   }
 
-  /** Run as a signed-in user through the API (role authenticated + JWT claims). */
-  async asUser(userId) {
-    const claims = JSON.stringify({ sub: userId, role: 'authenticated' });
+  /**
+   * Run as a signed-in user through the API (role authenticated + JWT claims).
+   * Sessions are MFA-verified (aal2) by default; pass { aal: 'aal1' } to
+   * simulate a password-only session.
+   */
+  async asUser(userId, { aal = 'aal2' } = {}) {
+    const claims = JSON.stringify({ sub: userId, role: 'authenticated', aal });
     await this.pg.exec(`reset role;`);
     await this.pg.query(`select set_config('request.jwt.claims', $1, false)`, [claims]);
     await this.pg.exec(`set role authenticated;`);

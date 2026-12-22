@@ -13,7 +13,8 @@ supabase/
     staff-admin/              invite staff, change role, deactivate / reactivate
     whatsapp-send/            send a queued WhatsApp message (Cloud API)
     whatsapp-webhook/         delivery/read receipts from Meta
-    _shared/                  CORS, clients, enquiry validation, WhatsApp helpers
+    document-url/             logged, 60-second download links for patient documents
+    _shared/                  CORS, clients, enquiry validation, client IP / Turnstile, WhatsApp helpers
   tests/                      PGlite database tests + Node unit tests
   config.toml                 Supabase CLI config (functions JWT settings, auth defaults)
   .env.example                names of the Edge Function secrets (no values)
@@ -85,9 +86,12 @@ Then, in the app's Settings (or **Table Editor > clinic_settings**), fill in the
 Migration 12 creates the **private** bucket `patient-documents` (max 10 MB per file; PDF, JPEG, PNG, WebP or HEIC) and its access policies. Check that it exists under **Storage**. If your project refused the insert, create the bucket by hand with exactly those settings (name `patient-documents`, **Public: off**, size limit 10 MB, the MIME types above), then run migration 12 again.
 
 - Path convention: `patients/<patient_id>/<category>/<uuid>-<filename>`.
-- Owner/admin and dermatologists can read and upload every category. Receptionists can read and upload only `consent` and `id_proof`. The `staff` role has no access. Only owner/admin can delete.
-- Files cannot be overwritten. The app downloads through signed URLs valid for 60 seconds.
-- Failed-upload clean-up: the person who uploaded a file can delete it themselves, but only within 24 hours and only while no `patient_documents` row references its path. This covers an orphan left when saving the metadata failed. Once the document is recorded, only owner/admin can delete it.
+- **Upload**: owner/admin and dermatologists can upload every category. Receptionists can upload only `consent` and `id_proof`. The `staff` role has no access.
+- **Download**: always through the Edge Function **`document-url`**. It checks that the caller may read the `patient_documents` row (under RLS), writes the access log on the server, and returns a signed URL valid for 60 seconds. Only the clinic **owner** can also read objects directly. Nobody else can create signed URLs themselves.
+- **Delete**: staff remove a document with `delete_patient_document()`, which is a soft delete (`deleted_at`). After that the document is visible to owner/admin only. Only the **owner** can hard-delete the record or the file.
+- Files cannot be overwritten.
+- Failed-upload clean-up: the person who uploaded a file can read and delete it themselves, but only within 24 hours and only while no `patient_documents` row references its path. This covers an orphan left when saving the metadata failed.
+- MFA: owner, admin and dermatologist sessions must be `aal2` to touch this bucket (section 5).
 
 ## 5. Authentication settings (dashboard)
 
@@ -97,10 +101,25 @@ Migration 12 creates the **private** bucket `patient-documents` (max 10 MB per f
 - Confirm email: ON.
 - Minimum password length: **10**. Password requirements: lowercase, uppercase letters and digits.
 
-**Authentication > URL Configuration**
+**Authentication > URL Configuration** (pilot hosting: GitHub Pages)
 
-- **Site URL:** the admin app URL, e.g. `https://abhee7.github.io/apex-clinic-dashboard/apex-clinic/admin/`
+- **Site URL:** `https://abhee7.github.io/apex-clinic-dashboard/apex-clinic/admin/`
 - **Redirect URLs:** add the same URL (and `http://localhost:5173/` for local development).
+
+> **Accepted pilot risk: shared origin.** `abhee7.github.io` is a shared GitHub Pages origin. The staff session (access and refresh token in browser storage) can be read by any script served from that origin, including other repositories' pages under `abhee7.github.io`.
+> The owner accepted this for the pilot. To limit it:
+> - publish nothing else on that account's Pages;
+> - keep MFA on;
+> - keep the idle sign-out on.
+>
+> **Before scaling**, move the admin app to its own origin (for example `admin.<clinic-domain>` on any static host). Then update Site URL, Redirect URLs and `ALLOWED_ORIGINS`.
+
+**Authentication > Multi-Factor (TOTP): enable.** While `clinic_settings.require_mfa` is `true` (the default), every owner, admin and dermatologist must enrol an authenticator app and sign in to `aal2`.
+- Restrictive RLS policies on all patient, clinical, billing, notification and audit tables, and on the documents bucket, return nothing to an `aal1` session of those roles.
+- Clinical RPCs (`open_consultation`, `merge_patients`, `erase_lead`, and others) fail with hint `mfa_required`.
+- `staff`, `staff_directory` and `clinic_settings` stay readable at `aal1`, so the app can send people to enrolment.
+- Receptionist and staff accounts are not gated.
+- To switch the requirement off: `update public.clinic_settings set require_mfa = false;`. This is not recommended.
 
 **Authentication > Email Templates.** The admin app uses a hash router, so links must carry a `token_hash`. The app calls `verifyOtp({ token_hash, type })` and then `updateUser({ password })`.
 
@@ -129,7 +148,7 @@ select public.bootstrap_owner('owner@yourclinic.in', 'Dr Full Name');
 
 This works **only while no owner exists**, and it cannot be called through the API. The owner signs in to the admin app and invites everyone else from **Staff** (which uses the `staff-admin` function).
 
-> If the owner also sees patients, give them a separate **dermatologist** account for clinical work. The owner role can read clinical records, but by design it cannot write them.
+> If the owner also sees patients, give them a separate **dermatologist** account for clinical work. Owner and admin read consultations and prescriptions only through `open_consultation()` / `open_prescription()`, which log every read. By design they cannot write clinical records. Granting or removing the owner or admin role, and deactivating an admin, is owner-only.
 
 ## 7. Edge Functions
 
@@ -141,6 +160,7 @@ supabase functions deploy public-enquiry --no-verify-jwt
 supabase functions deploy staff-admin
 supabase functions deploy whatsapp-send
 supabase functions deploy whatsapp-webhook --no-verify-jwt
+supabase functions deploy document-url
 ```
 
 `public-enquiry` and `whatsapp-webhook` take no Supabase login. The public site sends a plain JSON POST, and Meta signs its webhooks. `config.toml` records the same settings.
@@ -151,9 +171,12 @@ Set them under **Edge Functions > Secrets**, or with `supabase secrets set NAME=
 
 | Secret | Needed for | Description |
 |---|---|---|
-| `ALLOWED_ORIGINS` | all browser calls | Comma-separated exact origins, e.g. `https://abhee7.github.io,http://localhost:5173`. CORS headers are returned only for these. The invite `redirect_to` must be on one of them. |
+| `ALLOWED_ORIGINS` | all browser calls | Comma-separated exact origins. Pilot: `https://abhee7.github.io` (origin only, no path), plus `http://localhost:5173` for development. CORS headers are returned only for these. The invite `redirect_to` (the exact admin URL `https://abhee7.github.io/apex-clinic-dashboard/apex-clinic/admin/`) must be on one of them. |
 | `ENQUIRY_IP_SALT` | public-enquiry | Random 32+ character secret used to salt the SHA-256 hashes of IP addresses and phone numbers for rate limiting. Raw IPs are never stored. |
-| `TURNSTILE_SECRET` | public-enquiry (optional) | Cloudflare Turnstile secret key. While empty, Turnstile is skipped (awaiting configuration, noted in the function log only). |
+| `TURNSTILE_SECRET` | public-enquiry (**required**) | Cloudflare Turnstile secret key. Without it the endpoint answers `503` and accepts no enquiries. |
+| `ALLOWED_TURNSTILE_HOSTNAMES` | public-enquiry | Hostnames where a token may be solved (comma-separated, e.g. `abhee7.github.io`). Default: the hostnames of `ALLOWED_ORIGINS`. Tokens solved elsewhere are rejected. |
+| `ENQUIRY_ALLOW_NO_TURNSTILE` | public-enquiry (**development only**) | `true` accepts enquiries without Turnstile. Never set it on the production project. |
+| `ENQUIRY_CONSENT_VERSION` | public-enquiry (optional) | Label of the privacy notice version shown on the form, e.g. `privacy-2026-12`. It is stored with the consent on the lead and the patient. |
 | `WHATSAPP_TOKEN` | whatsapp-send | Permanent access token of the WhatsApp Business system user. |
 | `WHATSAPP_PHONE_NUMBER_ID` | whatsapp-send | Phone-number ID from WhatsApp Manager. |
 | `WHATSAPP_WEBHOOK_VERIFY_TOKEN` | whatsapp-webhook | Any random string. Enter the same value in the Meta webhook settings. |
@@ -181,17 +204,32 @@ Body fields:
 - `message?` (≤500), `consent: true`, `heard_via?` (≤60), `page?` (≤80)
 - `website`: honeypot, must be empty
 - `rendered_at`: milliseconds since epoch. The request is rejected if submitted less than 3 s after render or more than 2 h after.
-- `turnstile_token?`
+- `turnstile_token` (required in production)
 
 Responses:
 
 - `200 {enquiry_ref}`
-- `400 {error, fields?}`
+- `400 {error, fields?}` (including a failed Turnstile check)
 - `403` (origin not allowed)
 - `405`, `413`, `415`
-- `429 {error}`: at most 5 per hour per IP and 3 per 24 h per phone
+- `429 {error}`: at most 5 per hour per IP, 3 per 24 h per phone, and `clinic_settings.enquiry_hourly_cap` (default 30) website enquiries per hour for the whole clinic
+- `503 {error}`: Turnstile not configured
 
 If the honeypot is filled, the function answers `200` with a random reference and stores nothing. The function never returns stored data. Requests are always created as `status = appointment_requested` and are **never auto-confirmed**.
+
+**Nothing is sent to the submitted number automatically.** The number is unverified, so after reviewing the request, staff send the `request_received` acknowledgement from the requests queue with `queue_notification(..., p_lead_id)`. The optional dispatcher never sends `request_received`.
+
+#### Verifying the client IP
+
+Rate limits key on `cf-connecting-ip` when present, otherwise on the **last** `x-forwarded-for` hop, which is the address added by the proxy in front of the function. Earlier hops are supplied by the client and are ignored.
+
+To check the setup on your project:
+1. Deploy the function and temporarily add `console.log(req.headers.get('x-forwarded-for'), req.headers.get('cf-connecting-ip'))`.
+2. Submit the form from a phone on mobile data.
+3. In **Edge Functions > Logs**, confirm that the value used matches the phone's public IP (for example from a "what is my IP" page).
+4. Remove the log line.
+
+If Supabase's proxy chain changes and the last hop becomes an internal address, every visitor shares one IP bucket. That fails safe: the limits get tighter, never looser. In that case, adjust `clientIpFrom` in `functions/_shared/net.ts`.
 
 ## 8. WhatsApp (optional, "awaiting configuration" until set up)
 
@@ -209,7 +247,12 @@ How sending works:
 
 - `whatsapp-send` accepts a message in status `queued`, `awaiting_configuration` or `failed`.
 - **Retrying a failed message reuses the same row**: `attempts` goes up by one and `last_attempt_at` is set.
-- Messages queued automatically (by triggers or the reminder job) are **not** sent by themselves. Staff send them from the app, unless the optional dispatcher in section 9 is set up. That dispatcher sends only `queued` rows, up to 25 per run; failed rows wait for a manual retry.
+- Messages queued automatically (by triggers or the reminder job) are **not** sent by themselves. Staff send them from the app, unless the optional dispatcher in section 9 is set up. That dispatcher sends only `queued` rows, up to 25 per run, and **never** `request_received`. Failed rows wait for a manual retry.
+- `queue_notification` limits:
+  - a non-admin may message only the patient's own phone or alt phone, or the lead's phone (hint `recipient_not_allowed`);
+  - extra variables may only *add* keys matching `^[a-z_]{1,40}$`, with values capped at 200 characters; record-derived values always win;
+  - each staff member can queue at most 60 messages per hour (`AP429`).
+- `whatsapp-send` only sends a message the caller can see under RLS, which includes the MFA gate.
 
 ## 9. Scheduled jobs (pg_cron)
 
@@ -218,7 +261,7 @@ Migration 13 schedules these jobs when pg_cron is enabled:
 | Job | Schedule (UTC) | IST | Does |
 |---|---|---|---|
 | `apex-appointment-reminders` | `30 12 * * *` | 18:00 daily | queues `appointment_reminder` for tomorrow's confirmed appointments (once each) |
-| `apex-daily-maintenance` | `30 21 * * *` | 03:00 daily | purges unconverted website enquiries older than `clinic_settings.enquiry_retention_days` (default 180), with their queued messages and audit copies; deletes rate-limit rows older than 24 h; marks expired packages |
+| `apex-daily-maintenance` | `30 21 * * *` | 03:00 daily | purges unconverted enquiries of **any source** older than `clinic_settings.enquiry_retention_days` (default 180), with their activities, patient-less messages and audit copies; deletes rate-limit rows older than 24 h; marks expired packages |
 
 Check them with `select jobname, schedule from cron.job;`. If pg_cron was not enabled when migration 13 ran, enable it and then run:
 
@@ -254,8 +297,13 @@ Migration 14 adds `leads`, `appointments`, `lead_activities`, `invoices`, `payme
 ## 10. Backups, retention and exports
 
 - **Backups:** Supabase takes daily backups on paid plans. **Enable Point-in-Time Recovery** (Project Settings > Add-ons) for clinical and billing data. Practise a restore into a new project once.
-- **Exports:** `pg_dump` with the database connection string (Project Settings > Database), or CSV export from the app's reports.
-- **Retention:** clinical records are never hard-deleted by the app. Patients become `inactive` or `merged`. Unconverted **website** enquiries are purged after `enquiry_retention_days` (default 180, range 30–3650). Change it with `update public.clinic_settings set enquiry_retention_days = 365;`.
+- **Exports:** `pg_dump` with the database connection string (Project Settings > Database), or CSV export from the app's reports. The app calls `log_export(kind, rows, filters)` for every export. This writes an `EXPORT` audit row that stores the filter **keys** only, never the values.
+- **Retention:**
+  - Clinical records are never hard-deleted by the app; patients become `inactive` or `merged`.
+  - Unconverted enquiries from **every source** (website, phone, walk-in, …) are purged after `enquiry_retention_days` (default 180, range 30–3650). Change it with `update public.clinic_settings set enquiry_retention_days = 365;`.
+- **Erasure:** owner/admin can erase a single enquiry on request with `erase_lead(id)`. It removes the lead, its activities, its messages that are not tied to a patient, and every audit copy of them. A single `ERASE` audit row with no personal data is left behind.
+- **The audit log is not permanent.** It is append-only for everyone, with no update, delete or truncate. The exception is the retention purge and `erase_lead`, which delete the audit rows that copy a purged or erased enquiry's data, so personal data does not outlive its retention period. Audit rows for patients, clinical records and money are kept.
+- **Consent:** patients carry `consent_at`, `consent_version` and `consent_channel`. They are copied from the enquiry when it is converted or confirmed (`ENQUIRY_CONSENT_VERSION` labels the website notice version). The front desk records them for walk-ins.
 - **Compliance:** these are technical controls only. The clinic should review its obligations under India's DPDP Act 2023 and medical-records rules, and its consent wording.
 
 ## 11. Security model (summary)
@@ -263,7 +311,18 @@ Migration 14 adds `leads`, `appointments`, `lead_activities`, `invoices`, `payme
 - RLS is enabled on **every** table, and default is deny. The `anon` role has **no** privileges on any table, view, sequence or function in `public`. Public enquiries go only through `public-enquiry`.
 - Role helpers `auth_role()`, `is_admin()`, `is_clinical()`, `is_front_desk()` are SECURITY DEFINER and resolve to "no access" for inactive staff.
 - Every function pins `search_path = ''`. SECURITY DEFINER functions check the caller's role first. No SQL is built from user input.
-- Generic audit trigger: actor, role, table, row, action and changed columns (old/new) on staff, settings, leave, patients, documents, leads, appointments, consultations, addenda, prescriptions, prescription items, invoices, items, payments, refunds, patient packages, package sessions and stock movements. `log_access()` records reads of clinical records. The audit log is append-only.
+- **Audit trigger.** A generic audit trigger records actor, role, table, row, action and changed columns (old/new) on these tables:
+  - staff, settings, leave, availability, holidays, services, packages, message templates;
+  - patients, documents, leads, lead activities, appointments;
+  - consultations, addenda, prescriptions, prescription items;
+  - invoices, items, payments, refunds, patient packages, package sessions, stock movements, notifications.
+- **Read logging.** Reads of clinical records are logged on the server:
+  - `open_consultation()` / `open_prescription()` for owner/admin;
+  - the `document-url` function for documents;
+  - `log_access()`, which only logs rows the caller can actually read.
+- **Audit log protection.** The audit log is append-only. Nobody has UPDATE, DELETE or TRUNCATE on it, including the service role, and a trigger blocks TRUNCATE. The only deletions are retention and erasure (section 10).
+- **MFA.** Restrictive RLS policies require an `aal2` session for owner, admin and dermatologist on every PHI table and on the documents bucket (`clinic_settings.require_mfa`).
+- **Pilot hosting.** The admin app runs on the shared `abhee7.github.io` origin, which is an accepted pilot risk (section 5). Move it to its own origin before scaling.
 - Immutability:
   - finalised consultations are locked (use addenda);
   - finalised prescriptions can only be voided (and reissued as a new version);
@@ -275,7 +334,10 @@ Interpretations of the permission matrix where the design is silent:
 
 - Every staff member can read clinic configuration (hours, holidays, services, templates, availability, leave), because scheduling and printing need it. Only owner/admin can change it.
 - The `staff` table returns your own row (owner/admin see all). Everyone sees names, roles and tones through the `staff_directory` view.
-- Dermatologists read all consultations and prescriptions (continuity of care) but write only their own.
+- Dermatologists read all consultations and prescriptions (continuity of care) but write only their own. A consultation can only be opened by the dermatologist the appointment is booked with.
+- Owner/admin have **no direct SELECT** on consultations, addenda, prescriptions or prescription items. They use `open_consultation()` / `open_prescription()`, which log first. Receptionists keep direct read access to finalised prescriptions.
+- Patient packages are created through `sell_package()`. Direct inserts are owner/admin only.
+- Non-admins can only record payments dated today (hint `payment_date_not_today`).
 - Document categories `consent` and `id_proof` are non-clinical. `lab_report`, `referral` and `other` are clinical.
 - The package catalogue is owner/admin. Receptionists sell packages and record sessions. Extending, resizing or cancelling a package is owner/admin only.
 - Notifications are visible to owner, admin, receptionist and dermatologist (not `staff`).
@@ -305,7 +367,15 @@ Other error codes:
 | `finalise_consultation(p_consultation_id) → consultations` | |
 | `finalise_prescription(p_prescription_id) → prescriptions` | Assigns the `RX-` number |
 | `void_prescription(p_prescription_id, p_reason, p_create_replacement?) → uuid` | |
-| `log_access(p_table, p_row_id, p_purpose?)` | SECURITY DEFINER |
+| `log_access(p_table, p_row_id, p_purpose?)` | SECURITY DEFINER. Logs only rows the caller can read (else hint `not_found`). |
+| `open_consultation(p_id, p_purpose?) → {consultation, addenda[]}` | Owner/admin/dermatologist. Logs `ACCESS` first; needs MFA. |
+| `open_prescription(p_id, p_purpose?) → {prescription, items[]}` | Owner/admin/dermatologist; receptionist for finalised prescriptions only. Logs `ACCESS` first. |
+| `list_consultation_index(p_patient_id?, p_status?, p_from?, p_to?, p_limit=50, p_offset=0)` | Owner/admin/dermatologist with MFA. Metadata only: patient name and number, status, dates, `has_addenda`, `total_count`. No clinical text. |
+| `list_prescription_index(same filters)` | Owner/admin/dermatologist with MFA. Metadata only: `rx_no`, status, dates, `item_count`, `total_count`. No medicines or diagnosis. |
+| `delete_patient_document(p_id)` | Soft delete. Owner/admin/dermatologist; receptionist for `consent`/`id_proof` only. |
+| `log_export(p_kind, p_rows, p_filters?)` | Owner/admin. `EXPORT` audit row with filter keys only. |
+| `erase_lead(p_lead_id)` | Owner/admin with MFA. Erases the enquiry and its audit copies, leaving one `ERASE` row. |
+| `mfa_ok() → boolean` | Whether this session meets the MFA rule |
 | `issue_invoice(p_invoice_id) → invoices` | In the same transaction, deducts every `product` line's quantity from stock, earliest-expiring unexpired batch first. It writes `sale` movements linked to the line. If stock is short, the whole issue rolls back with hint `insufficient_stock`. It never deducts a line twice. |
 | `void_invoice(p_invoice_id, p_reason) → invoices` | Owner/admin; refused while money is held (refund first, hint `invoice_has_payments`). Voiding an issued invoice returns the sold stock to the same batches (`return` movements) and cancels the patient packages sold on it (open visits linked to them are unlinked). A refund alone moves no stock. |
 | `record_payment(p_invoice_id, p_amount, p_method, p_reference?, p_received_at?) → payments` | |
@@ -313,7 +383,7 @@ Other error codes:
 | `sell_package(p_patient_id, p_package_id, p_invoice_id?) → {patient_package_id, invoice_id}[]` | Deleting the draft invoice, or just its package line, releases the unused patient package; if a session was already used the delete is refused (hint `package_in_use`). A package can only be linked to a visit on or before its expiry date (hint `package_expired`). |
 | `record_stock_movement(p_item_id, p_qty, p_reason, p_batch_id?, p_note?, p_appointment_id?, p_invoice_item_id?) → stock_movements[]` | First-expiry-first-out when no batch is given |
 | `receive_stock(p_item_id, p_batch_no, p_qty, p_unit_cost?, p_expiry_date?, p_supplier_id?, p_received_on?, p_note?) → uuid` | Owner/admin |
-| `queue_notification(p_template_key, p_patient_id?, p_lead_id?, p_appointment_id?, p_variables?, p_to_phone?) → uuid` | SECURITY DEFINER, role-checked |
+| `queue_notification(p_template_key, p_patient_id?, p_lead_id?, p_appointment_id?, p_variables?, p_to_phone?) → uuid` | SECURITY DEFINER, role-checked. Recipient, variable and rate limits are listed in section 8. |
 | `log_lead_event(p_lead_id, p_body)` | |
 | `update_my_profile(p_full_name, p_phone?) → staff` | Any active staff member can change their own name and phone, nothing else. SECURITY DEFINER, audited. |
 | `staff_auth_status() → {staff_id, invited_at, email_confirmed_at, last_sign_in_at}[]` | Owner/admin only, SECURITY DEFINER. A pending invite has `invited_at` set and `last_sign_in_at` null. |
@@ -328,6 +398,12 @@ Other error codes:
 | `report_staff_activity(p_from, p_to)` | Data comes from the audit log, so only owner/admin get rows |
 | `bootstrap_owner(p_email, p_full_name?)` | **SQL editor only** |
 | `create_website_enquiry(...)` | **service role only** (`public-enquiry`) |
+
+Edge Functions called by the app:
+
+- `staff-admin`: invite, set_role, deactivate, reactivate. Owner/admin with MFA; owner/admin roles are owner-only.
+- `whatsapp-send`: `{notification_id}` or `{action: "status"}`.
+- `document-url`: `{document_id, purpose?}` returns `{url, expires_in: 60, file_name, mime}`.
 
 Views (all `security_invoker`):
 
@@ -344,8 +420,10 @@ cd supabase
 npm install
 npm test            # all tests
 npm run test:db     # database tests (PGlite)
-npm run test:unit   # enquiry validation, CORS and WhatsApp helpers
+npm run test:unit   # enquiry validation, CORS, client IP / Turnstile / byte cap, WhatsApp helpers
 ```
+
+MFA is simulated through the JWT `aal` claim. The harness signs in as `aal2` by default, and the tests pass `{ aal: 'aal1' }` to check the gate.
 
 The database tests boot an embedded Postgres (PGlite 0.6.0 with `btree_gist` and `pgcrypto`). The harness adds stand-ins for the parts of Supabase the migrations depend on: the roles, Supabase's default grants, `auth.users`/`auth.uid()`/`auth.jwt()`, and `storage.buckets`/`storage.objects`/`storage.foldername()`. It applies every migration and the seed, then acts as each staff role through `set role authenticated` with JWT claims. Workarounds exist only in the harness:
 

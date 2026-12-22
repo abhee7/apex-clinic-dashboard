@@ -8,6 +8,7 @@ import type { NotificationStatus, WhatsappStatus } from "@/data/db";
 import { useMarkSentManually, useRetrySend } from "@/features/notifications/useSendMessage";
 import { errorMessage, functionsUrl } from "@/lib/supabase";
 import { useDebounced, useDeepLink } from "@/lib/hooks";
+import { whatsappHref } from "@/lib/contact";
 import { cn, formatPhone, isRecord, timeAgo } from "@/lib/utils";
 import { Badge, Button, Card, CardBody, CardHeader, DetailList, EmptyState, Field, Input, Pagination, SearchInput, Select, SkeletonTable, SlideOver, Table, Td, Th, Tr, useToast } from "@/components/ui";
 import { formatDateTimeIST, type Tone } from "@/pages/staff/staffUtils";
@@ -34,9 +35,7 @@ const STATUS_TONE: Record<NotificationStatus, Tone> = {
 };
 const STATUSES = Object.keys(STATUS_LABEL) as NotificationStatus[];
 
-function waLink(phoneE164: string, text: string) {
-  return `https://wa.me/${phoneE164.replace(/\D/g, "")}?text=${encodeURIComponent(text)}`;
-}
+const waLink = (phoneE164: string, text: string) => whatsappHref(phoneE164, text);
 
 function recipientName(n: NotificationLogRow) {
   return n.patient?.full_name ?? n.lead?.full_name ?? null;

@@ -5,7 +5,7 @@
 -- migration just prints a notice and the jobs can be scheduled later
 -- (see README "Scheduled jobs").
 --   apex-appointment-reminders  daily 18:00 IST: queue reminders for tomorrow
---   apex-daily-maintenance      daily 03:00 IST: purge stale website enquiries
+--   apex-daily-maintenance      daily 03:00 IST: purge stale unconverted enquiries (any source)
 --                               (clinic_settings.enquiry_retention_days), purge
 --                               rate-limit rows older than 24 h, expire packages
 -- =============================================================================
@@ -48,9 +48,9 @@ begin
 end;
 $$;
 
--- Deletes website enquiries that never became patients and are older than the
--- retention period, together with their queued messages and the copies of
--- their data in the audit log. Writes one PURGE audit row (counts only).
+-- Deletes enquiries (any source) that never became patients and are older than
+-- the retention period, together with their activities, queued messages and the
+-- copies of their data in the audit log. Writes one PURGE audit row (counts only).
 create or replace function public.purge_stale_enquiries()
 returns integer
 language plpgsql
@@ -68,10 +68,10 @@ begin
   select coalesce(cs.enquiry_retention_days, 180) into v_days from public.clinic_settings cs where cs.id;
   v_days := coalesce(v_days, 180);
 
+  -- every source (website, phone, walk-in, ...): enquiries that never became a patient
   select coalesce(array_agg(l.id), '{}') into v_ids
   from public.leads l
-  where l.source = 'website'
-    and l.patient_id is null
+  where l.patient_id is null
     and l.status not in ('converted', 'appointment_scheduled')
     and l.created_at < now() - make_interval(days => v_days)
     and not exists (select 1 from public.appointments a where a.lead_id = l.id and a.patient_id is not null);
@@ -81,13 +81,8 @@ begin
     return 0;
   end if;
 
-  delete from public.notifications nt where nt.lead_id = any (v_ids) and nt.patient_id is null;
-  delete from public.leads l where l.id = any (v_ids);   -- lead_activities cascade
-
-  perform set_config('apex.audit_purge', 'on', true);
-  delete from public.audit_log al
-  where al.table_name in ('leads') and al.row_id = any (select unnest(v_ids)::text);
-  perform set_config('apex.audit_purge', 'off', true);
+  -- leads, activities, patient-less messages and their audit copies
+  n := public.erase_leads_internal(v_ids);
 
   insert into public.audit_log (actor_id, actor_role, table_name, row_id, action, changed)
   values (null, 'system', 'leads', null, 'PURGE',

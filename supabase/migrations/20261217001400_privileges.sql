@@ -10,6 +10,7 @@ revoke execute on all functions in schema public from public, anon, authenticate
 -- Helpers evaluated inside RLS policies, constraints, views and invoker code.
 grant execute on function
   public.auth_role(),
+  public.mfa_ok(),
   public.is_staff(),
   public.is_admin(),
   public.is_clinical(),
@@ -62,6 +63,13 @@ grant execute on function
   public.queue_notification(text, uuid, uuid, uuid, jsonb, text),
   public.update_my_profile(text, text),
   public.staff_auth_status(),
+  public.open_consultation(uuid, text),
+  public.open_prescription(uuid, text),
+  public.list_consultation_index(uuid, text, date, date, integer, integer),
+  public.list_prescription_index(uuid, text, date, date, integer, integer),
+  public.log_export(text, integer, jsonb),
+  public.erase_lead(uuid),
+  public.delete_patient_document(uuid),
   public.report_overview(date, date),
   public.report_revenue(date, date, text),
   public.report_collections(date),
@@ -80,5 +88,6 @@ grant execute on all functions in schema public to service_role;
 --   bootstrap_owner, create_website_enquiry, enqueue_notification_internal,
 --   appointment_message_vars, next_invoice_no, generate_enquiry_ref,
 --   enter_system_context, leave_system_context, queue_appointment_reminders,
---   purge_stale_enquiries, run_daily_maintenance.
+--   purge_stale_enquiries, run_daily_maintenance, write_access_log,
+--   erase_leads_internal, require_mfa_ok.
 revoke execute on function public.bootstrap_owner(text, text) from service_role;

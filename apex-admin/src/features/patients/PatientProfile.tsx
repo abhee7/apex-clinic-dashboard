@@ -21,6 +21,7 @@ import {
 import { Avatar, Badge, Button, ConfirmDialog, EmptyState, Skeleton, SlideOver, Tabs, useToast, type SegmentOption } from "@/components/ui";
 import { useAuth } from "@/auth";
 import { can } from "@/lib/permissions";
+import { whatsappHref } from "@/lib/contact";
 import { errorMessage } from "@/lib/supabase";
 import type { PatientRow } from "@/data/db";
 import { logPatientAccess, usePatient, useSetPatientStatus } from "@/data/api/patients";
@@ -167,7 +168,6 @@ function ProfileBody({
   const current = tabs.includes(tab) ? tab : "overview";
   const merged = patient.status === "merged";
   const isAdmin = role === "owner" || role === "admin";
-  const digits = patient.phone_e164.replace(/\D/g, "");
 
   const changeStatus = (status: "active" | "inactive") =>
     setStatus.mutate(
@@ -217,7 +217,7 @@ function ProfileBody({
             <Phone size={15} />
           </a>
           <a
-            href={`https://wa.me/${digits}`}
+            href={whatsappHref(patient.phone_e164)}
             target="_blank"
             rel="noopener noreferrer"
             aria-label={`WhatsApp ${patient.full_name}`}

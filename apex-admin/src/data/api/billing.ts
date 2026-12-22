@@ -1,8 +1,8 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { db } from "@/lib/supabase";
-import { must } from "@/data/api/common";
+import { fetchPage, must, safeTerm } from "@/data/api/common";
 import type { InvoiceItemKind, InvoiceStatus, PaymentMethod, ReportCollections, ReportOutstandingRow, Tables } from "@/data/db";
-import { istToday, monthStart, safeTerm } from "@/features/billing/format";
+import { istToday, monthStart } from "@/features/billing/format";
 
 /** Rows per page (matches the UI kit's Pagination default). */
 export const PAGE_SIZE = 20;
@@ -94,10 +94,8 @@ export function useInvoices(f: InvoiceFilters) {
     placeholderData: keepPreviousData,
     queryFn: async () => {
       const { q } = await invoiceQuery(f, LIST_COLS);
-      const from = (f.page - 1) * PAGE_SIZE;
-      const { data, error, count } = await q.range(from, from + PAGE_SIZE - 1);
-      if (error) throw error;
-      return { rows: (data ?? []) as unknown as InvoiceListRow[], total: count ?? 0 };
+      const r = await fetchPage<InvoiceListRow>((from, to) => q.range(from, to), f.page, PAGE_SIZE);
+      return { rows: r.rows, total: r.total };
     },
   });
 }

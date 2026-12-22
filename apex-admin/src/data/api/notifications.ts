@@ -1,6 +1,6 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { db } from "@/lib/supabase";
-import { istDayRange } from "./common";
+import { fetchPage, istDayRange } from "./common";
 import type { NotificationStatus, Tables } from "@/data/db";
 
 /*
@@ -41,10 +41,9 @@ export function useNotificationsLog(f: NotificationFilters) {
       if (f.to) q = q.lte("created_at", istDayRange(f.to).to);
       const digits = f.phone.replace(/\D/g, "").slice(-10);
       if (digits.length >= 3) q = q.ilike("to_phone", `%${digits}%`);
-      const from = (f.page - 1) * NOTIFICATIONS_PAGE_SIZE;
-      const { data, count, error } = await q.order("created_at", { ascending: false }).range(from, from + NOTIFICATIONS_PAGE_SIZE - 1);
-      if (error) throw error;
-      return { rows: (data ?? []) as unknown as NotificationLogRow[], total: count ?? 0 };
+      const ordered = q.order("created_at", { ascending: false });
+      const r = await fetchPage<NotificationLogRow>((from, to) => ordered.range(from, to), f.page, NOTIFICATIONS_PAGE_SIZE);
+      return { rows: r.rows, total: r.total };
     },
   });
 }

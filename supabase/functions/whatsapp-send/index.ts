@@ -3,7 +3,8 @@
 //   {notification_id}        send one message (owner/admin/receptionist/dermatologist)
 //   {action: "status"}       report whether WhatsApp is configured (no secrets returned)
 // POST with header x-dispatch-secret = WHATSAPP_DISPATCH_SECRET (optional scheduled
-// dispatcher, see README): {action: "dispatch", limit?} sends queued messages.
+// dispatcher, see README): {action: "dispatch", limit?} sends queued messages,
+// except 'request_received' (staff send that one after reviewing the request).
 //
 // A notification in status queued, awaiting_configuration or failed can be
 // (re)sent; a retry reuses the same row and increments `attempts`.
@@ -12,7 +13,8 @@
 // message is 'sent' only when the Cloud API accepted it (provider id stored).
 import { corsHeaders, parseAllowedOrigins } from "../_shared/cors.ts";
 import { env, isJsonContentType, json, readJson } from "../_shared/http.ts";
-import { adminClient, getCaller } from "../_shared/supabase.ts";
+import { timingSafeEqual } from "../_shared/net.ts";
+import { adminClient, getCaller, userClient } from "../_shared/supabase.ts";
 import { buildTemplateMessage, DEFAULT_GRAPH_VERSION } from "../_shared/whatsapp.ts";
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2.120.0";
 
@@ -129,11 +131,19 @@ Deno.serve(async (req) => {
   const dispatchSecret = env("WHATSAPP_DISPATCH_SECRET");
   const presented = req.headers.get("x-dispatch-secret");
   if (presented !== null) {
-    if (!dispatchSecret || presented !== dispatchSecret) return json({ error: "Forbidden" }, 403, cors);
+    if (!dispatchSecret || !timingSafeEqual(presented, dispatchSecret)) return json({ error: "Forbidden" }, 403, cors);
     if (b.action !== "dispatch") return json({ error: "Unknown action" }, 400, cors);
     if (!configured()) return json({ status: "awaiting_configuration", sent: 0 }, 200, cors);
     const limit = Math.min(Math.max(Number(b.limit ?? 25) || 25, 1), 100);
-    const { data: rows } = await admin.from("notifications").select("id").eq("status", "queued").order("created_at").limit(limit);
+    // The dispatcher never sends 'request_received' (an acknowledgement to an
+    // unverified website number): staff send those individually after review.
+    const { data: rows } = await admin
+      .from("notifications")
+      .select("id")
+      .eq("status", "queued")
+      .neq("template_key", "request_received")
+      .order("created_at")
+      .limit(limit);
     const results: SendResult[] = [];
     for (const r of rows ?? []) results.push(await sendOne(admin, r.id as string));
     return json({ processed: results.length, results }, 200, cors);
@@ -149,5 +159,8 @@ Deno.serve(async (req) => {
 
   const id = typeof b.notification_id === "string" ? b.notification_id : "";
   if (!UUID.test(id)) return json({ error: "notification_id is required" }, 400, cors);
+  // The caller must be able to see the message under RLS (includes the MFA gate).
+  const { data: visible } = await userClient(caller.authorization).from("notifications").select("id").eq("id", id).maybeSingle();
+  if (!visible) return json({ error: "Notification not found" }, 404, cors);
   return json(await sendOne(admin, id), 200, cors);
 });

@@ -1,7 +1,9 @@
 -- =============================================================================
 -- APEX: 0800 WhatsApp message templates and notification queue
---   * Events queue notifications automatically (website enquiry received,
---     appointment confirmed / rescheduled / cancelled; reminders via cron).
+--   * Events queue notifications automatically (appointment confirmed /
+--     rescheduled / cancelled; reminders via cron). Website enquiries are NOT
+--     auto-acknowledged: the number is unverified, so staff send
+--     'request_received' after reviewing the request.
 --   * While WhatsApp is not configured (clinic_settings.whatsapp_status <>
 --     'configured') rows are created as 'awaiting_configuration'. Nothing is
 --     marked sent unless the provider accepted it, or staff confirm a manual
@@ -23,6 +25,8 @@ create table public.message_templates (
 );
 create trigger message_templates_updated_at before update on public.message_templates
   for each row execute function public.set_updated_at();
+create trigger message_templates_audit after insert or update or delete on public.message_templates
+  for each row execute function public.audit_row();
 
 create table public.notifications (
   id uuid primary key default gen_random_uuid(),
@@ -43,8 +47,11 @@ create table public.notifications (
   status_updated_at timestamptz not null default now(),
   -- delivery attempts through the Cloud API (failed messages are retried in place)
   attempts integer not null default 0 check (attempts >= 0),
-  last_attempt_at timestamptz
+  last_attempt_at timestamptz,
+  -- 'system' = queued by a trigger/job; 'manual' = queued by a staff member (rate-limited)
+  origin text not null default 'system' check (origin in ('system', 'manual'))
 );
+create index notifications_manual_rate_idx on public.notifications (created_by, created_at) where origin = 'manual';
 create index notifications_status_idx on public.notifications (status, created_at);
 create index notifications_patient_idx on public.notifications (patient_id, created_at desc);
 create index notifications_appt_idx on public.notifications (appointment_id, template_key);
@@ -151,7 +158,8 @@ create or replace function public.enqueue_notification_internal(
   p_vars jsonb,
   p_patient_id uuid default null,
   p_appointment_id uuid default null,
-  p_lead_id uuid default null
+  p_lead_id uuid default null,
+  p_origin text default 'system'
 )
 returns uuid
 language plpgsql
@@ -173,47 +181,23 @@ begin
   select case when cs.whatsapp_status = 'configured' then 'queued' else 'awaiting_configuration' end::public.notification_status
     into v_status from public.clinic_settings cs where cs.id;
   insert into public.notifications (channel, to_phone, template_key, variables, rendered_body, status,
-                                    appointment_id, lead_id, patient_id, created_by)
+                                    appointment_id, lead_id, patient_id, created_by, origin)
   values ('whatsapp', p_to_phone, p_template_key, coalesce(p_vars, '{}'::jsonb),
           public.render_template(t.body, p_vars), coalesce(v_status, 'awaiting_configuration'),
-          p_appointment_id, p_lead_id, p_patient_id, auth.uid())
+          p_appointment_id, p_lead_id, p_patient_id, auth.uid(),
+          case when p_origin = 'manual' then 'manual' else 'system' end)
   returning id into v_id;
   return v_id;
 end;
 $$;
 
--- Website enquiry received -> 'request_received' acknowledgement.
-create or replace function public.leads_queue_notifications()
-returns trigger
-language plpgsql
-security definer
-set search_path = ''
-as $$
-declare
-  cs record;
-begin
-  if new.source = 'website' then
-    select s.name, s.phone into cs from public.clinic_settings s where s.id;
-    perform public.enqueue_notification_internal(
-      'request_received',
-      new.phone_e164,
-      jsonb_build_object(
-        'patient_name', new.full_name,
-        'enquiry_ref', new.enquiry_ref,
-        'preferred_date', coalesce(to_char(new.preferred_date, 'Dy, DD Mon YYYY'), ''),
-        'preferred_time', coalesce(new.preferred_time_window, ''),
-        'clinic_name', coalesce(cs.name, ''),
-        'clinic_phone', coalesce(cs.phone, '')
-      ),
-      new.patient_id, null, new.id
-    );
-  end if;
-  return null;
-end;
-$$;
+-- NOTE: website enquiries are deliberately not auto-acknowledged (security
+-- review H2d): an unverified number must not receive clinic messages before a
+-- person has reviewed the request. Staff queue 'request_received' from the
+-- requests queue with queue_notification(..., p_lead_id => ...).
 
-create trigger leads_queue_notifications after insert on public.leads
-  for each row execute function public.leads_queue_notifications();
+create trigger notifications_audit after insert or update or delete on public.notifications
+  for each row execute function public.audit_row();
 
 -- Appointment confirmed / rescheduled / cancelled -> notification.
 create or replace function public.appointments_queue_notifications()

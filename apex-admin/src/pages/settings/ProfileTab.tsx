@@ -9,6 +9,7 @@ import { db, errorMessage } from "@/lib/supabase";
 import { Avatar, Badge, Button, Card, CardBody, CardHeader, ConfirmDialog, DetailList, Field, Input, Skeleton, useToast } from "@/components/ui";
 import { ROLE_HELP, ROLE_LABEL, ROLE_TONE, normaliseMobile, formatDateTimeIST } from "@/pages/staff/staffUtils";
 import { formatPhone } from "@/lib/utils";
+import { MfaSettingsCard } from "@/features/auth/Mfa";
 
 const profileSchema = z.object({
   full_name: z.string().trim().min(2, "Enter your full name").max(120),
@@ -67,6 +68,7 @@ export function ProfileTab() {
         </Card>
 
         <PasswordCard email={user?.email ?? staff?.email ?? ""} />
+        <MfaSettingsCard />
       </div>
 
       <aside className="space-y-5 xl:sticky xl:top-24 xl:self-start">

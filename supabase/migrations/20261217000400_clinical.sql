@@ -62,6 +62,11 @@ begin
     end if;
     new.patient_id := appt.patient_id;
     if auth.uid() is not null then
+      -- only the dermatologist the visit is booked with opens its consultation
+      if appt.dermatologist_id is distinct from auth.uid() then
+        raise exception 'This appointment is booked with another dermatologist'
+          using errcode = '42501', hint = 'not_your_appointment';
+      end if;
       new.dermatologist_id := auth.uid();
     end if;
     if new.status <> 'draft' then

@@ -3,7 +3,7 @@
   "private": true,
   "version": "1.0.0",
   "type": "module",
-  "description": "APEX Speciality Clinic: dermatology practice management dashboard (demo, localStorage only)",
+  "description": "APEX Speciality Clinic: dermatology practice management dashboard (React SPA on Supabase: Postgres with RLS, Auth, Storage, Edge Functions)",
   "scripts": {
     "dev": "vite",
     "typecheck": "tsc --noEmit -p .",

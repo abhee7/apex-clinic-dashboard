@@ -18,6 +18,7 @@ import {
 } from "@/data/api/leads";
 import { isDuplicatePhone, useClinicSettings, useServices, useStaffDirectory } from "@/data/api/appointments";
 import { useRealtimeInvalidate } from "@/data/api/common";
+import { logExport } from "@/data/api/security";
 import { useAuth } from "@/auth";
 import { can } from "@/lib/permissions";
 import { errorMessage } from "@/lib/supabase";
@@ -55,6 +56,7 @@ export default function LeadsPage() {
   const navigate = useNavigate();
   const isMobile = useMediaQuery("(max-width: 767px)");
   const canWrite = can(role, "lead.write");
+  const canExport = can(role, "lead.export");
   const isAdmin = role === "owner" || role === "admin";
   const today = istToday();
 
@@ -213,9 +215,12 @@ export default function LeadsPage() {
 
   const [exporting, setExporting] = useState(false);
   const runExport = async () => {
+    if (!canExport) return;
     setExporting(true);
     try {
       const all = await fetchLeadsForExport({ filters, search: query, sort, me: staff?.id });
+      // Logged before the file is produced (filter keys only; the search text is never sent).
+      await logExport("leads", all.length, { ...filters, sort, searched: query.trim() !== "" });
       const name = exportLeadsCSV(all, services, staffList);
       toast({ title: `Exported ${all.length} ${all.length === 1 ? "lead" : "leads"}`, description: name });
     } catch (e) {
@@ -241,9 +246,11 @@ export default function LeadsPage() {
         description="Website enquiries and phone, walk-in and social leads in one pipeline."
         actions={
           <>
-            <Button variant="secondary" icon={Download} onClick={runExport} loading={exporting} disabled={firstLoad || total === 0}>
-              Export
-            </Button>
+            {canExport && (
+              <Button variant="secondary" icon={Download} onClick={runExport} loading={exporting} disabled={firstLoad || total === 0}>
+                Export
+              </Button>
+            )}
             {canWrite && (
               <Button variant="primary" icon={Plus} onClick={() => setForm({ open: true, lead: null })}>
                 Add lead

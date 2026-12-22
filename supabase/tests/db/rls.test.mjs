@@ -152,11 +152,12 @@ test('dermatologist: reads all, writes own clinical data, cannot write leads/inv
   await expectError(() => db.q(`insert into public.prescription_items (prescription_id, medication_name) values ($1, 'x')`, [rxDraftId]), { code: '42501' });
 });
 
-test('owner/admin: read clinical data but cannot write it; read audit log', async () => {
+test('owner/admin: no direct clinical reads or writes (open_* RPCs instead); read audit log', async () => {
   for (const key of ['owner', 'admin']) {
     await db.asUser(u[key]);
-    assert.equal(await count('consultations'), 1);
-    assert.equal(await count('prescriptions'), 2);
+    assert.equal(await count('consultations'), 0, 'reads go through open_consultation()');
+    assert.equal(await count('prescriptions'), 0, 'reads go through open_prescription()');
+    assert.equal(await count('prescription_items'), 0);
     assert.ok((await count('audit_log')) > 0);
     assert.equal((await db.q(`update public.consultations set diagnosis = 'x' where id = $1 returning id`, [consultationId])).length, 0);
     await expectError(() => db.q(`insert into public.consultations (appointment_id) values ($1)`, [apptId]), { code: '42501' });
@@ -226,11 +227,20 @@ test('storage.objects policies follow document categories', async () => {
 
   await db.asUser(u.derm);
   await db.q(`insert into storage.objects (bucket_id, name) values ('patient-documents', $1)`, [labPath]);
-  assert.equal((await db.q(`select name from storage.objects`)).length, 2);
+  // M2a: no direct object reads except for the clinic owner; downloads go through document-url
+  assert.equal((await db.q(`select name from storage.objects`)).length, 0, 'derm: no direct read');
   assert.equal((await db.q(`delete from storage.objects where name = $1 returning id`, [labPath])).length, 0, 'derm cannot delete');
 
   await db.asUser(u.recep);
-  assert.deepEqual((await db.q(`select name from storage.objects`)).map((r) => r.name), [idPath]);
+  assert.equal((await db.q(`select name from storage.objects`)).length, 0, 'receptionist: no direct read');
+  await db.asUser(u.admin);
+  assert.equal((await db.q(`select name from storage.objects`)).length, 0, 'admin: no direct read');
+  assert.equal((await db.q(`delete from storage.objects where name = $1 returning id`, [labPath])).length, 0, 'admin cannot hard-delete');
+  await db.asUser(u.owner);
+  assert.equal((await db.q(`select name from storage.objects`)).length, 2, 'owner reads directly');
+  await db.asUser(u.owner, { aal: 'aal1' });
+  assert.equal((await db.q(`select name from storage.objects`)).length, 0, 'owner without MFA: nothing');
+  await expectError(() => db.q(`insert into storage.objects (bucket_id, name) values ('patient-documents', $1)`, [idPath + 'x']), { code: '42501' });
   await db.asUser(u.staff);
   assert.equal((await db.q(`select name from storage.objects`)).length, 0);
   await db.asAnon();

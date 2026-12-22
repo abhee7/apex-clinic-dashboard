@@ -20,6 +20,7 @@ import { Avatar, Badge, Button, Card, Checkbox, ConfirmDialog, EmptyState, Field
 import { useAuth } from "@/auth";
 import { errorMessage } from "@/lib/supabase";
 import { useStaffDirectory } from "@/data/api/patients";
+import { openPrescription } from "@/data/api/security";
 import {
   blankItem,
   itemToDraft,
@@ -52,9 +53,11 @@ import { RxDocument, RxPrintPortal } from "./PrescriptionPrint";
 export function PrescriptionDetail({ id, autoPrint, onAutoPrintHandled }: { id: string; autoPrint?: boolean; onAutoPrintHandled?: () => void }) {
   const q = usePrescription(id);
   const navigate = useNavigate();
+  const { role } = useAuth();
+  const auditedRead = role === "owner" || role === "admin"; // open_prescription already logged the access
   useEffect(() => {
-    if (q.data) logPrescriptionAccess(id, "open");
-  }, [id, q.data?.id]);
+    if (q.data && !auditedRead) logPrescriptionAccess(id, "open");
+  }, [id, q.data?.id, auditedRead]);
 
   if (q.isLoading)
     return (
@@ -226,7 +229,9 @@ function View({ rx, reload, autoPrint, onAutoPrintHandled }: { rx: Rx; reload: (
               variant="primary"
               icon={Printer}
               onClick={() => {
-                logPrescriptionAccess(rx.id, "print");
+                // owner/admin can't call log_access on prescriptions: their audited read path logs the print
+                if (role === "owner" || role === "admin") void openPrescription(rx.id, "print").catch(() => undefined);
+                else logPrescriptionAccess(rx.id, "print");
                 window.print();
               }}
             >

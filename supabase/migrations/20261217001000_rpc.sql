@@ -60,6 +60,13 @@ begin
       where r.bucket = 'phone' and r.key_hash = p_phone_hash and r.created_at > now() - interval '24 hours') >= 3 then
     raise exception 'Too many requests' using errcode = 'AP429', hint = 'rate_limited';
   end if;
+  -- clinic-wide brake against distributed floods (clinic_settings.enquiry_hourly_cap)
+  perform pg_advisory_xact_lock(hashtextextended('apex-enquiry-global', 0));
+  if (select count(*) from public.leads l
+      where l.source = 'website' and l.created_at > now() - interval '1 hour')
+     >= coalesce((select cs.enquiry_hourly_cap from public.clinic_settings cs where cs.id), 30) then
+    raise exception 'Too many requests' using errcode = 'AP429', hint = 'rate_limited';
+  end if;
 
   if coalesce((p_payload ->> 'consent')::boolean, false) is not true then
     raise exception 'Consent is required' using errcode = '22023', hint = 'consent';
@@ -88,7 +95,7 @@ begin
   insert into public.leads (
     full_name, phone_e164, email, date_of_birth, age_years, gender, concern, service_id,
     preferred_date, preferred_time_window, message, heard_via, source_page,
-    source, status, consent_at
+    source, status, consent_at, consent_version
   ) values (
     left(trim(p_payload ->> 'full_name'), 120),
     p_payload ->> 'phone',
@@ -103,7 +110,8 @@ begin
     nullif(trim(p_payload ->> 'message'), ''),
     nullif(trim(p_payload ->> 'heard_via'), ''),
     nullif(trim(p_payload ->> 'page'), ''),
-    'website', 'appointment_requested', now()
+    'website', 'appointment_requested', now(),
+    left(nullif(trim(p_payload ->> 'consent_version'), ''), 40)
   )
   returning enquiry_ref into v_ref;
 
@@ -161,32 +169,35 @@ begin
     if v_id is null then
       raise exception 'Patient not found or not active' using errcode = 'P0002', hint = 'patient_not_found';
     end if;
-    return v_id;
-  end if;
-
-  if l.patient_id is not null and not p_create_new then
-    return l.patient_id;
-  end if;
-
-  if not p_create_new then
+  elsif l.patient_id is not null and not p_create_new then
+    v_id := l.patient_id;
+  elsif not p_create_new then
     select p.id into v_id from public.patients p
     where p.phone_e164 = l.phone_e164 and p.status = 'active'
       and lower(regexp_replace(trim(p.full_name), '\s+', ' ', 'g')) = lower(regexp_replace(trim(l.full_name), '\s+', ' ', 'g'))
     order by p.created_at
     limit 1;
-    if v_id is not null then
-      return v_id;
-    end if;
-    select count(*) into v_count from public.patients p where p.phone_e164 = l.phone_e164 and p.status = 'active';
-    if v_count > 0 then
-      raise exception 'Another patient (%) already uses this phone number; choose the patient to link or create a new one', v_count
-        using errcode = 'AP409', hint = 'duplicate_phone';
+    if v_id is null then
+      select count(*) into v_count from public.patients p where p.phone_e164 = l.phone_e164 and p.status = 'active';
+      if v_count > 0 then
+        raise exception 'Another patient (%) already uses this phone number; choose the patient to link or create a new one', v_count
+          using errcode = 'AP409', hint = 'duplicate_phone';
+      end if;
     end if;
   end if;
 
-  insert into public.patients (full_name, phone_e164, email, date_of_birth, age_years, gender, source)
-  values (l.full_name, l.phone_e164, l.email, l.date_of_birth, l.age_years, l.gender, l.source)
-  returning id into v_id;
+  if v_id is null then
+    insert into public.patients (full_name, phone_e164, email, date_of_birth, age_years, gender, source,
+                                 consent_at, consent_version, consent_channel)
+    values (l.full_name, l.phone_e164, l.email, l.date_of_birth, l.age_years, l.gender, l.source,
+            l.consent_at, l.consent_version, case when l.consent_at is not null then l.source::text end)
+    returning id into v_id;
+  elsif l.consent_at is not null then
+    -- carry the enquiry's consent over when the patient has none recorded yet
+    update public.patients
+       set consent_at = l.consent_at, consent_version = l.consent_version, consent_channel = l.source::text
+     where id = v_id and consent_at is null;
+  end if;
   return v_id;
 end;
 $$;
@@ -498,6 +509,7 @@ begin
   if not public.is_admin() then
     raise exception 'Only an owner or admin can merge patients' using errcode = '42501', hint = 'admin_only';
   end if;
+  perform public.require_mfa_ok();
   if p_keep_id = p_merge_id then
     raise exception 'Choose two different patients' using errcode = '22023';
   end if;
@@ -617,13 +629,31 @@ begin
 end;
 $$;
 
+-- Internal: writes one ACCESS audit row for the current caller.
+create or replace function public.write_access_log(p_table text, p_row_id uuid, p_purpose text)
+returns void
+language sql
+security definer
+set search_path = ''
+as $$
+  insert into public.audit_log (actor_id, actor_role, table_name, row_id, action, changed)
+  values (auth.uid(), public.audit_actor_role(), p_table, p_row_id::text, 'ACCESS',
+          jsonb_build_object('purpose', left(coalesce(nullif(trim(p_purpose), ''), 'view'), 200)));
+$$;
+
 -- Records that a staff member viewed a clinical/PHI record (read-access audit).
+-- Only rows the caller is actually allowed to read can be logged (L2): the
+-- check mirrors the table's RLS policies (including soft-deleted documents
+-- and the MFA gate). Owner/admin reads of consultations and prescriptions go
+-- through open_consultation() / open_prescription(), which log themselves.
 create or replace function public.log_access(p_table text, p_row_id uuid, p_purpose text default null)
 returns void
 language plpgsql
 security definer
 set search_path = ''
 as $$
+declare
+  ok boolean := false;
 begin
   if not public.is_staff() then
     raise exception 'Not allowed' using errcode = '42501';
@@ -631,9 +661,302 @@ begin
   if p_table not in ('consultations', 'prescriptions', 'patient_documents', 'patients', 'consultation_addenda') then
     raise exception 'Unsupported record type' using errcode = '22023';
   end if;
+  if public.mfa_ok() then
+    if p_table = 'patients' then
+      ok := exists (select 1 from public.patients p where p.id = p_row_id);
+    elsif p_table = 'consultations' then
+      ok := public.is_clinical() and exists (select 1 from public.consultations c where c.id = p_row_id);
+    elsif p_table = 'consultation_addenda' then
+      ok := public.is_clinical() and exists (select 1 from public.consultation_addenda a where a.id = p_row_id);
+    elsif p_table = 'prescriptions' then
+      ok := exists (
+        select 1 from public.prescriptions r
+        where r.id = p_row_id and (public.is_clinical() or (public.is_front_desk() and r.status = 'final'))
+      );
+    elsif p_table = 'patient_documents' then
+      ok := exists (
+        select 1 from public.patient_documents d
+        where d.id = p_row_id
+          and (public.has_role('owner', 'admin', 'dermatologist')
+               or (public.is_front_desk() and not public.is_clinical_document_category(d.category)))
+          and (d.deleted_at is null or public.is_admin())
+      );
+    end if;
+  end if;
+  if not ok then
+    raise exception 'Record not found or not visible to you' using errcode = '42501', hint = 'not_found';
+  end if;
+  perform public.write_access_log(p_table, p_row_id, p_purpose);
+end;
+$$;
+
+-- Owner/admin (and dermatologists) open a consultation: the access is logged
+-- FIRST, then the record and its addenda are returned. Owner/admin have no
+-- direct SELECT on clinical tables (security review M2b).
+create or replace function public.open_consultation(p_id uuid, p_purpose text default null)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  c public.consultations;
+begin
+  perform public.require_role('owner', 'admin', 'dermatologist');
+  perform public.require_mfa_ok();
+  select * into c from public.consultations where id = p_id;
+  if not found then
+    raise exception 'Consultation not found' using errcode = 'P0002', hint = 'not_found';
+  end if;
+  perform public.write_access_log('consultations', p_id, coalesce(p_purpose, 'open'));
+  return jsonb_build_object(
+    'consultation', to_jsonb(c),
+    'addenda', coalesce((
+      select jsonb_agg(to_jsonb(a) order by a.created_at)
+      from public.consultation_addenda a where a.consultation_id = p_id), '[]'::jsonb)
+  );
+end;
+$$;
+
+-- Same for prescriptions (owner/admin/dermatologist; receptionist: finalised only).
+create or replace function public.open_prescription(p_id uuid, p_purpose text default null)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  r public.prescriptions;
+begin
+  perform public.require_role('owner', 'admin', 'dermatologist', 'receptionist');
+  perform public.require_mfa_ok();
+  select * into r from public.prescriptions where id = p_id;
+  if not found or (public.is_front_desk() and r.status <> 'final') then
+    raise exception 'Prescription not found' using errcode = 'P0002', hint = 'not_found';
+  end if;
+  perform public.write_access_log('prescriptions', p_id, coalesce(p_purpose, 'open'));
+  return jsonb_build_object(
+    'prescription', to_jsonb(r),
+    'items', coalesce((
+      select jsonb_agg(to_jsonb(i) order by i.position)
+      from public.prescription_items i where i.prescription_id = p_id), '[]'::jsonb)
+  );
+end;
+$$;
+
+-- PHI-minimised indexes for listing clinical records (owner/admin/dermatologist).
+-- Metadata only: no complaint, diagnosis, notes or medicines. Full content is
+-- behind open_consultation() / open_prescription(), which log the access.
+-- Dates filter on the clinic date (Asia/Kolkata); p_limit is capped at 200.
+create or replace function public.list_consultation_index(
+  p_patient_id uuid default null,
+  p_status text default null,
+  p_from date default null,
+  p_to date default null,
+  p_limit integer default 50,
+  p_offset integer default 0
+)
+returns table (
+  id uuid,
+  appointment_id uuid,
+  patient_id uuid,
+  patient_name text,
+  patient_no text,
+  dermatologist_id uuid,
+  status public.consultation_status,
+  consulted_at timestamptz,
+  finalised_at timestamptz,
+  has_addenda boolean,
+  total_count bigint
+)
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+begin
+  perform public.require_role('owner', 'admin', 'dermatologist');
+  perform public.require_mfa_ok();
+  if p_status is not null and p_status not in ('draft', 'final') then
+    raise exception 'Invalid status filter' using errcode = '22023';
+  end if;
+  return query
+    select c.id, c.appointment_id, c.patient_id, p.full_name, p.patient_no, c.dermatologist_id, c.status,
+           c.consulted_at, c.finalised_at,
+           exists (select 1 from public.consultation_addenda a where a.consultation_id = c.id),
+           count(*) over ()
+    from public.consultations c
+    join public.patients p on p.id = c.patient_id
+    where (p_patient_id is null or c.patient_id = p_patient_id)
+      and (p_status is null or c.status::text = p_status)
+      and (p_from is null or (c.consulted_at at time zone 'Asia/Kolkata')::date >= p_from)
+      and (p_to is null or (c.consulted_at at time zone 'Asia/Kolkata')::date <= p_to)
+    order by c.consulted_at desc, c.id
+    limit least(greatest(coalesce(p_limit, 50), 1), 200)
+    offset greatest(coalesce(p_offset, 0), 0);
+end;
+$$;
+
+create or replace function public.list_prescription_index(
+  p_patient_id uuid default null,
+  p_status text default null,
+  p_from date default null,
+  p_to date default null,
+  p_limit integer default 50,
+  p_offset integer default 0
+)
+returns table (
+  id uuid,
+  rx_no text,
+  patient_id uuid,
+  patient_name text,
+  patient_no text,
+  consultation_id uuid,
+  dermatologist_id uuid,
+  status public.prescription_status,
+  created_at timestamptz,
+  finalised_at timestamptz,
+  item_count bigint,
+  total_count bigint
+)
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+begin
+  perform public.require_role('owner', 'admin', 'dermatologist');
+  perform public.require_mfa_ok();
+  if p_status is not null and p_status not in ('draft', 'final', 'void') then
+    raise exception 'Invalid status filter' using errcode = '22023';
+  end if;
+  return query
+    select r.id, r.rx_no, r.patient_id, p.full_name, p.patient_no, r.consultation_id, r.dermatologist_id, r.status,
+           r.created_at, r.finalised_at,
+           (select count(*) from public.prescription_items i where i.prescription_id = r.id),
+           count(*) over ()
+    from public.prescriptions r
+    join public.patients p on p.id = r.patient_id
+    where (p_patient_id is null or r.patient_id = p_patient_id)
+      and (p_status is null or r.status::text = p_status)
+      and (p_from is null or (r.created_at at time zone 'Asia/Kolkata')::date >= p_from)
+      and (p_to is null or (r.created_at at time zone 'Asia/Kolkata')::date <= p_to)
+    order by r.created_at desc, r.id
+    limit least(greatest(coalesce(p_limit, 50), 1), 200)
+    offset greatest(coalesce(p_offset, 0), 0);
+end;
+$$;
+
+-- Records a data export (owner/admin). Only the filter KEYS are stored, never
+-- their values (which may contain names or phone numbers).
+create or replace function public.log_export(p_kind text, p_rows integer, p_filters jsonb default '{}'::jsonb)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if not public.is_admin() then
+    raise exception 'Only an owner or admin can export data' using errcode = '42501', hint = 'admin_only';
+  end if;
+  if p_kind is null or p_kind !~ '^[a-z_]{1,40}$' then
+    raise exception 'Invalid export kind' using errcode = '22023';
+  end if;
   insert into public.audit_log (actor_id, actor_role, table_name, row_id, action, changed)
-  values (auth.uid(), public.audit_actor_role(), p_table, p_row_id::text, 'ACCESS',
-          jsonb_build_object('purpose', left(coalesce(p_purpose, 'view'), 200)));
+  values (auth.uid(), public.audit_actor_role(), p_kind, null, 'EXPORT',
+          jsonb_build_object(
+            'rows', greatest(coalesce(p_rows, 0), 0),
+            'filter_keys', coalesce((
+              select jsonb_agg(k order by k)
+              from jsonb_object_keys(case when jsonb_typeof(p_filters) = 'object' then p_filters else '{}'::jsonb end) k
+              where k ~ '^[a-zA-Z0-9_]{1,40}$'), '[]'::jsonb)));
+end;
+$$;
+
+-- Internal: permanently removes leads with their activities, their messages
+-- that are not tied to a patient, and every audit copy of that data. Runs
+-- inside a system context so the append-only audit guard allows the delete.
+-- Returns the number of leads removed. Callers check permissions.
+create or replace function public.erase_leads_internal(p_ids uuid[])
+returns integer
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_acts text[];
+  v_notes text[];
+  n integer;
+begin
+  if cardinality(coalesce(p_ids, '{}')) = 0 then
+    return 0;
+  end if;
+  select coalesce(array_agg(a.id::text), '{}') into v_acts from public.lead_activities a where a.lead_id = any (p_ids);
+  select coalesce(array_agg(nt.id::text), '{}') into v_notes from public.notifications nt
+   where nt.lead_id = any (p_ids) and nt.patient_id is null;
+
+  delete from public.notifications nt where nt.lead_id = any (p_ids) and nt.patient_id is null;
+  delete from public.leads l where l.id = any (p_ids);   -- lead_activities cascade
+  get diagnostics n = row_count;
+
+  perform public.enter_system_context('erase_leads');
+  perform set_config('apex.audit_purge', 'on', true);
+  delete from public.audit_log al
+   where (al.table_name = 'leads' and al.row_id = any (select unnest(p_ids)::text))
+      or (al.table_name = 'lead_activities' and al.row_id = any (v_acts))
+      or (al.table_name = 'notifications' and al.row_id = any (v_notes));
+  perform set_config('apex.audit_purge', 'off', true);
+  perform public.leave_system_context();
+  return n;
+end;
+$$;
+
+-- Right-to-erasure for an enquiry (owner/admin): deletes the lead, its
+-- activities, its patient-less messages and their audit copies, then writes a
+-- single ERASE audit row that contains no personal data. A patient record
+-- created from the lead is NOT touched (clinical records follow their own
+-- retention rules).
+create or replace function public.erase_lead(p_lead_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if not public.is_admin() then
+    raise exception 'Only an owner or admin can erase an enquiry' using errcode = '42501', hint = 'admin_only';
+  end if;
+  perform public.require_mfa_ok();
+  if not exists (select 1 from public.leads l where l.id = p_lead_id) then
+    raise exception 'Enquiry not found' using errcode = 'P0002', hint = 'not_found';
+  end if;
+  perform public.erase_leads_internal(array[p_lead_id]);
+  insert into public.audit_log (actor_id, actor_role, table_name, row_id, action, changed)
+  values (auth.uid(), public.audit_actor_role(), 'leads', p_lead_id::text, 'ERASE', null);
+end;
+$$;
+
+-- Soft-deletes a patient document (hidden from everyone but owner/admin; the
+-- file stays in storage until the owner removes it). Allowed for owner/admin,
+-- dermatologists, and the front desk for non-clinical categories.
+create or replace function public.delete_patient_document(p_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  d public.patient_documents;
+begin
+  perform public.require_role('owner', 'admin', 'dermatologist', 'receptionist');
+  perform public.require_mfa_ok();
+  select * into d from public.patient_documents where id = p_id and deleted_at is null for update;
+  if not found or (public.is_front_desk() and public.is_clinical_document_category(d.category)) then
+    raise exception 'Document not found' using errcode = 'P0002', hint = 'not_found';
+  end if;
+  perform public.enter_system_context('delete_patient_document');
+  update public.patient_documents set deleted_at = now(), deleted_by = auth.uid() where id = p_id;
+  perform public.leave_system_context();
 end;
 $$;
 
@@ -735,6 +1058,7 @@ create or replace function public.sell_package(
 )
 returns table (patient_package_id uuid, invoice_id uuid)
 language plpgsql
+security definer  -- the only way non-admins create patient_packages (L9)
 set search_path = ''
 as $$
 declare
@@ -744,6 +1068,10 @@ declare
   v_inv_patient uuid;
 begin
   perform public.require_role('owner', 'admin', 'receptionist');
+  perform public.require_mfa_ok();
+  if not exists (select 1 from public.patients p where p.id = p_patient_id and p.status = 'active') then
+    raise exception 'Patient not found or not active' using errcode = 'P0002', hint = 'patient_not_found';
+  end if;
   select * into pkg from public.packages where id = p_package_id;
   if not found then
     raise exception 'Package not found' using errcode = 'P0002', hint = 'not_found';
@@ -874,7 +1202,12 @@ $$;
 -- ---------------------------------------------------------------------------
 
 -- Queues a WhatsApp message from a template for a patient/lead/appointment.
--- Variables are built from the records; p_variables can add/override values.
+-- Hardening (security review M1):
+--   * recipient: the patient's own phone or alt phone, or the lead's phone;
+--     any other number only for owner/admin (hint 'recipient_not_allowed');
+--   * p_variables may only ADD keys matching ^[a-z_]{1,40}$ with text values
+--     capped at 200 characters; variables derived from the records always win;
+--   * at most 60 manually queued messages per staff member per hour (AP429).
 -- Returns the notification id (status queued or awaiting_configuration).
 create or replace function public.queue_notification(
   p_template_key text,
@@ -891,42 +1224,83 @@ set search_path = ''
 as $$
 declare
   v_vars jsonb := '{}'::jsonb;
+  v_extra jsonb := '{}'::jsonb;
   v_phone text;
+  v_allowed text[] := '{}';
   v_patient uuid := p_patient_id;
   v_id uuid;
   cs record;
+  kv record;
 begin
   perform public.require_role('owner', 'admin', 'receptionist', 'dermatologist');
+  perform public.require_mfa_ok();
   if not exists (select 1 from public.message_templates t where t.key = p_template_key and t.is_active) then
     raise exception 'Unknown or inactive template' using errcode = '22023', hint = 'template_not_found';
   end if;
+
+  -- per-user rate limit (serialised per user)
+  perform pg_advisory_xact_lock(hashtextextended('apex-queue-notification:' || auth.uid()::text, 0));
+  if (select count(*) from public.notifications n
+      where n.created_by = auth.uid() and n.origin = 'manual' and n.created_at > now() - interval '1 hour') >= 60 then
+    raise exception 'Too many messages queued in the last hour' using errcode = 'AP429', hint = 'rate_limited';
+  end if;
+
+  -- caller variables: additive, validated, capped
+  if jsonb_typeof(coalesce(p_variables, '{}'::jsonb)) <> 'object' then
+    raise exception 'Variables must be an object' using errcode = '22023', hint = 'invalid_variables';
+  end if;
+  for kv in select key, value from jsonb_each_text(coalesce(p_variables, '{}'::jsonb)) loop
+    if kv.key !~ '^[a-z_]{1,40}$' then
+      raise exception 'Invalid variable name' using errcode = '22023', hint = 'invalid_variables';
+    end if;
+    v_extra := v_extra || jsonb_build_object(kv.key, left(coalesce(kv.value, ''), 200));
+  end loop;
+
   select s.name, s.phone into cs from public.clinic_settings s where s.id;
   v_vars := jsonb_build_object('clinic_name', coalesce(cs.name, ''), 'clinic_phone', coalesce(cs.phone, ''));
 
   if p_appointment_id is not null then
     select a.patient_id into v_patient from public.appointments a where a.id = p_appointment_id;
+    if not found then
+      raise exception 'Appointment not found' using errcode = 'P0002', hint = 'not_found';
+    end if;
     v_vars := v_vars || coalesce(public.appointment_message_vars(p_appointment_id), '{}'::jsonb);
   end if;
   if v_patient is not null then
-    select p.phone_e164, v_vars || jsonb_build_object('patient_name', p.full_name, 'patient_no', p.patient_no)
-      into v_phone, v_vars
+    select p.phone_e164, array_remove(array[p.phone_e164, p.alt_phone], null),
+           v_vars || jsonb_build_object('patient_name', p.full_name, 'patient_no', p.patient_no)
+      into v_phone, v_allowed, v_vars
     from public.patients p where p.id = v_patient;
+    if not found then
+      raise exception 'Patient not found' using errcode = 'P0002', hint = 'not_found';
+    end if;
   elsif p_lead_id is not null then
-    select l.phone_e164, v_vars || jsonb_build_object('patient_name', l.full_name, 'enquiry_ref', l.enquiry_ref)
-      into v_phone, v_vars
+    select l.phone_e164, array[l.phone_e164],
+           v_vars || jsonb_build_object(
+             'patient_name', l.full_name,
+             'enquiry_ref', l.enquiry_ref,
+             'preferred_date', coalesce(to_char(l.preferred_date, 'Dy, DD Mon YYYY'), ''),
+             'preferred_time', coalesce(l.preferred_time_window, ''))
+      into v_phone, v_allowed, v_vars
     from public.leads l where l.id = p_lead_id;
+    if not found then
+      raise exception 'Lead not found' using errcode = 'P0002', hint = 'not_found';
+    end if;
   end if;
+
   if p_to_phone is not null then
     v_phone := public.normalize_phone_in(p_to_phone);
+    if not (v_phone = any (v_allowed)) and not public.is_admin() then
+      raise exception 'Messages can only be sent to the patient''s or enquirer''s own number'
+        using errcode = '42501', hint = 'recipient_not_allowed';
+    end if;
   end if;
   if v_phone is null then
     raise exception 'No phone number to send to' using errcode = '22023', hint = 'no_phone';
   end if;
-  if jsonb_typeof(coalesce(p_variables, '{}'::jsonb)) <> 'object' then
-    raise exception 'Variables must be an object' using errcode = '22023';
-  end if;
-  v_vars := v_vars || coalesce(p_variables, '{}'::jsonb);
-  v_id := public.enqueue_notification_internal(p_template_key, v_phone, v_vars, v_patient, p_appointment_id, p_lead_id);
+
+  v_vars := v_extra || v_vars;  -- record-derived (system) variables win
+  v_id := public.enqueue_notification_internal(p_template_key, v_phone, v_vars, v_patient, p_appointment_id, p_lead_id, 'manual');
   return v_id;
 end;
 $$;

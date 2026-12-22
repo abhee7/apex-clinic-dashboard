@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { db } from "@/lib/supabase";
+import { safeTerm } from "./common";
 import { istToday } from "@/features/appointments/schedule";
 import { useAuth } from "@/auth";
 import { canOpen } from "@/lib/permissions";
@@ -69,10 +70,6 @@ export interface SearchHit {
   to: string;
 }
 
-/** Escape characters that have meaning inside a PostgREST or() / ilike filter. */
-function safeTerm(q: string) {
-  return q.replace(/[%_,().*\\]/g, " ").trim().slice(0, 60);
-}
 
 export function useGlobalSearch(query: string) {
   const { role } = useAuth();

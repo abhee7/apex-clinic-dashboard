@@ -1,6 +1,6 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { db } from "@/lib/supabase";
-import { istDayRange } from "./common";
+import { fetchPage, istDayRange } from "./common";
 import type { Tables } from "@/data/db";
 
 /*
@@ -61,10 +61,9 @@ export function useAuditLog(f: AuditFilters, enabled = true) {
       if (f.to) q = q.lte("at", istDayRange(f.to).to);
       const rowId = f.rowId.trim();
       if (rowId) q = q.eq("row_id", rowId);
-      const from = (f.page - 1) * AUDIT_PAGE_SIZE;
-      const { data, count, error } = await q.order("at", { ascending: false }).order("id", { ascending: false }).range(from, from + AUDIT_PAGE_SIZE - 1);
-      if (error) throw error;
-      return { rows: (data ?? []) as AuditRow[], total: count ?? 0 };
+      const ordered = q.order("at", { ascending: false }).order("id", { ascending: false });
+      const r = await fetchPage<AuditRow>((from, to) => ordered.range(from, to), f.page, AUDIT_PAGE_SIZE);
+      return { rows: r.rows, total: r.total };
     },
   });
 }

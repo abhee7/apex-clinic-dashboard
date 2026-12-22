@@ -365,6 +365,12 @@ begin
   if new.received_at > now() + interval '5 minutes' then
     raise exception 'Payment time cannot be in the future' using errcode = '23514';
   end if;
+  -- only owner/admin may back-date a payment to an earlier clinic day
+  if not public.is_admin() and not public.is_privileged_context()
+     and (new.received_at at time zone 'Asia/Kolkata')::date <> public.clinic_today() then
+    raise exception 'Payments can only be recorded for today; ask an admin to record an earlier payment'
+      using errcode = '23514', hint = 'payment_date_not_today';
+  end if;
   new.created_at := now();
   return new;
 end;

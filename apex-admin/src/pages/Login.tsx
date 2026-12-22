@@ -4,8 +4,9 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { motion } from "framer-motion";
-import { AlertCircle, ArrowLeft, ArrowRight, CalendarCheck2, CheckCircle2, FileText, KeyRound, Lock, Mail, ShieldCheck, Stethoscope, UserX } from "lucide-react";
+import { AlertCircle, ArrowLeft, ArrowRight, CalendarCheck2, CheckCircle2, FileText, KeyRound, Lock, Mail, RefreshCw, ShieldCheck, Stethoscope, UserX, WifiOff } from "lucide-react";
 import { useAuth } from "@/auth";
+import { MfaSignInStep } from "@/features/auth/Mfa";
 import { Button, Field, Input } from "@/components/ui";
 import { LogoLockup, LogoMark } from "@/components/layout/Logo";
 
@@ -50,6 +51,10 @@ export default function Login() {
             </div>
           ) : auth.status === "set_password" ? (
             <SetPasswordForm />
+          ) : auth.status === "mfa_required" ? (
+            <MfaSignInStep />
+          ) : auth.status === "error" ? (
+            <LoadFailed />
           ) : auth.status === "no_access" || auth.status === "inactive" ? (
             <NoAccess inactive={auth.status === "inactive"} />
           ) : (
@@ -205,6 +210,37 @@ function NoAccess({ inactive }: { inactive: boolean }) {
           : <>You're signed in as <b className="font-medium text-ink-800">{user?.email}</b>, but this account hasn't been added as clinic staff. Ask the administrator to invite you from Staff Management.</>}
       </p>
       <Button variant="secondary" className="mt-8" icon={ArrowLeft} onClick={() => void signOut()}>Sign out</Button>
+    </div>
+  );
+}
+
+function LoadFailed() {
+  const { signOut, refreshProfile, loadError } = useAuth();
+  const [busy, setBusy] = useState(false);
+  return (
+    <div>
+      <span className="grid h-11 w-11 place-items-center rounded-2xl bg-amber-50 text-amber-700 ring-1 ring-amber-100">
+        <WifiOff size={20} />
+      </span>
+      <h2 className="mt-5 font-display text-[28px] font-[500] tracking-[-0.02em] text-ink-950">Couldn't load your account</h2>
+      <p className="mt-2 text-[14px] leading-relaxed text-ink-500">{loadError ?? "Something went wrong while loading your staff profile."}</p>
+      <div className="mt-8 flex flex-wrap gap-2">
+        <Button
+          variant="primary"
+          icon={RefreshCw}
+          loading={busy}
+          onClick={async () => {
+            setBusy(true);
+            await refreshProfile();
+            setBusy(false);
+          }}
+        >
+          Try again
+        </Button>
+        <Button variant="ghost" icon={ArrowLeft} onClick={() => void signOut()}>
+          Sign out
+        </Button>
+      </div>
     </div>
   );
 }

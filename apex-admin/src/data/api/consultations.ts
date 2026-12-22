@@ -1,6 +1,8 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { db } from "@/lib/supabase";
-import { must, istDayRange } from "@/data/api/common";
+import { fetchPage, must, istDayRange } from "@/data/api/common";
+import { openConsultation } from "@/data/api/security";
+import { useAuth } from "@/auth";
 import type { AppointmentStatus, AppointmentType, ConcernArea, ConsultationRow, ConsultationStatus, PatientRow, PrescriptionStatus } from "@/data/db";
 import { clinicToday, safeSearchTerm } from "@/features/patients/format";
 
@@ -142,10 +144,9 @@ export function useConsultationList(f: ConsultationListFilters, meId: string | u
       if (f.to) q = q.lte("consulted_at", istDayRange(f.to).to);
       const term = safeSearchTerm(f.q);
       if (term) q = q.or(`full_name.ilike.%${term}%,patient_no.ilike.%${term}%`, { referencedTable: "patients" });
-      const start = (f.page - 1) * f.pageSize;
-      const res = await q.order("consulted_at", { ascending: false }).range(start, start + f.pageSize - 1);
-      if (res.error) throw res.error;
-      return { rows: (res.data ?? []) as unknown as ConsultationListRow[], total: res.count ?? 0 };
+      const ordered = q.order("consulted_at", { ascending: false });
+      const r = await fetchPage<ConsultationListRow>((from, to) => ordered.range(from, to), f.page, f.pageSize);
+      return { rows: r.rows, total: r.total };
     },
   });
 }
@@ -175,20 +176,39 @@ export interface ConsultationDetail extends ConsultationRow {
   appointment: { id: string; appt_no: string; starts_at: string; status: AppointmentStatus; type: AppointmentType } | null;
 }
 
+/** Owner/admin have no direct SELECT on clinical tables: they read through open_consultation (audited). */
+function useAuditedClinicalReader() {
+  const { role } = useAuth();
+  return role === "owner" || role === "admin";
+}
+
 export function useConsultation(id: string | null | undefined) {
+  const viaRpc = useAuditedClinicalReader();
+  const qc = useQueryClient();
   return useQuery({
-    queryKey: ["consultations", "detail", id],
+    queryKey: ["consultations", "detail", id, viaRpc],
     enabled: !!id,
-    staleTime: 0,
+    staleTime: viaRpc ? Infinity : 0, // each RPC read writes an access-log row: don't refetch needlessly
     refetchOnWindowFocus: false,
-    queryFn: async () =>
-      must(
+    queryFn: async () => {
+      if (viaRpc) {
+        const r = await openConsultation<ConsultationRow>(id!, "open");
+        const c = r.consultation;
+        qc.setQueryData(["consultations", "addenda", id], r.addenda ?? []);
+        const [patient, appointment] = await Promise.all([
+          db().from("patients").select(PATIENT_COLS).eq("id", c.patient_id).maybeSingle(),
+          db().from("appointments").select("id, appt_no, starts_at, status, type").eq("id", c.appointment_id).maybeSingle(),
+        ]);
+        return { ...c, patient: must(patient), appointment: must(appointment) } as unknown as ConsultationDetail;
+      }
+      return must(
         await db()
           .from("consultations")
           .select(`*, patient:patients(${PATIENT_COLS}), appointment:appointments(id, appt_no, starts_at, status, type)`)
           .eq("id", id!)
           .maybeSingle(),
-      ) as unknown as ConsultationDetail | null,
+      ) as unknown as ConsultationDetail | null;
+    },
   });
 }
 
@@ -318,9 +338,11 @@ export function usePreviousConsultations(patientId: string | undefined, excludeI
 }
 
 export function useAddenda(consultationId: string | undefined, enabled = true) {
+  // owner/admin: the addenda arrive with open_consultation (seeded into this key by useConsultation)
+  const viaRpc = useAuditedClinicalReader();
   return useQuery({
     queryKey: ["consultations", "addenda", consultationId],
-    enabled: !!consultationId && enabled,
+    enabled: !!consultationId && enabled && !viaRpc,
     queryFn: async () =>
       must(await db().from("consultation_addenda").select("*").eq("consultation_id", consultationId!).order("created_at")) as {
         id: string;
@@ -357,7 +379,9 @@ export function useConsultationPrescriptions(consultationId: string | undefined)
   });
 }
 
+/** Dermatologists' direct reads are logged here; owner/admin reads are logged by open_consultation itself. */
 export function logConsultationAccess(id: string, purpose = "view") {
   void db().rpc("log_access", { p_table: "consultations", p_row_id: id, p_purpose: purpose });
 }
+export { useAuditedClinicalReader };
 

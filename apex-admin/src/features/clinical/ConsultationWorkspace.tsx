@@ -24,6 +24,7 @@ import { useStaffDirectory } from "@/data/api/patients";
 import {
   forceSaveConsultationDraft,
   logConsultationAccess,
+  useAuditedClinicalReader,
   saveConsultationDraft,
   toValues,
   useAddAddendum,
@@ -59,10 +60,11 @@ const LIMITS: Record<keyof ConsultationValues, number> = {
 export function ConsultationWorkspace({ consultationId }: { consultationId: string }) {
   const q = useConsultation(consultationId);
   const navigate = useNavigate();
+  const auditedRead = useAuditedClinicalReader(); // owner/admin: open_consultation already logged the access
 
   useEffect(() => {
-    if (q.data) logConsultationAccess(consultationId, "open");
-  }, [consultationId, q.data?.id]); // log once per opened record
+    if (q.data && !auditedRead) logConsultationAccess(consultationId, "open");
+  }, [consultationId, q.data?.id, auditedRead]); // log once per opened record
 
   if (q.isLoading)
     return (

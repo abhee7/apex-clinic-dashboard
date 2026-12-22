@@ -34,6 +34,7 @@ import {
   type InvoiceStatusFilter,
 } from "@/data/api/billing";
 import { useRealtimeInvalidate } from "@/data/api/common";
+import { logExport } from "@/data/api/security";
 import type { InvoiceStatus, PaymentMethod } from "@/data/db";
 import { useAuth } from "@/auth";
 import { can } from "@/lib/permissions";
@@ -60,6 +61,7 @@ export default function BillingPage() {
   const toast = useToast();
   const { role } = useAuth();
   const canWrite = can(role, "invoice.write");
+  const canExport = can(role, "invoice.export");
   const isMobile = useMediaQuery("(max-width: 767px)");
   const { params, isNew, id } = useDeepLink();
   const patch = useParamPatch();
@@ -109,9 +111,12 @@ export default function BillingPage() {
   };
 
   const exportCSV = async () => {
+    if (!canExport) return;
     setExporting(true);
     try {
       const rows = await fetchInvoicesForExport({ status, q: dq, from, to, method });
+      // Logged before the file is produced; the search text is not recorded.
+      await logExport("invoices", rows.length, { status, from: from || null, to: to || null, method, searched: !!dq.trim() });
       downloadCSV(`apex-invoices-${istToday()}.csv`, [
         ["Invoice no", "Status", "Issue date", "Patient", "Patient no", "Subtotal", "Discount", "GST", "Total", "Paid", "Refunded", "Balance"],
         ...rows.map((r) => [
@@ -149,9 +154,11 @@ export default function BillingPage() {
         description="Invoices, collections and outstanding balances. Totals and GST are calculated by the server."
         actions={
           <>
-            <Button variant="secondary" icon={Download} loading={exporting} onClick={exportCSV} disabled={!total}>
-              Export CSV
-            </Button>
+            {canExport && (
+              <Button variant="secondary" icon={Download} loading={exporting} onClick={exportCSV} disabled={!total}>
+                Export CSV
+              </Button>
+            )}
             {canWrite && (
               <Button variant="primary" icon={Plus} onClick={newInvoice}>
                 New invoice

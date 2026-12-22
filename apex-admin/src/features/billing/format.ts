@@ -1,6 +1,6 @@
 import { Banknote, CreditCard, Landmark, Smartphone, type LucideIcon } from "lucide-react";
 import { errorMessage } from "@/lib/supabase";
-import type { InventoryCategory, InvoiceItemKind, InvoiceStatus, PatientPackageStatus, PaymentMethod, StockReason } from "@/data/db";
+import type { InventoryCategory, InvoiceItemKind, PaymentMethod, StockReason } from "@/data/db";
 
 /* Shared formatting + money helpers for Billing, Packages and Inventory (production data). */
 
@@ -99,10 +99,8 @@ export function invoiceMaths(lines: { qty: number; unit_price: number; discount:
   return { subtotal, discount, tax, total: round2(subtotal - discount + tax) };
 }
 
-/** Strip characters that have meaning in PostgREST or()/ilike filters. */
-export function safeTerm(q: string) {
-  return q.replace(/[%_,().*\\]/g, " ").replace(/\s+/g, " ").trim().slice(0, 60);
-}
+/** Shared search sanitiser (data/api/common). */
+export { safeTerm } from "@/data/api/common";
 
 const RAISED_HINTS = new Set([
   "invoice_issued",
@@ -143,22 +141,7 @@ export function dbError(err: unknown): string {
 
 /* ---------------- status + labels ---------------- */
 
-export const INVOICE_STATUS_LABEL: Record<InvoiceStatus, string> = {
-  draft: "Draft",
-  issued: "Unpaid",
-  partially_paid: "Part paid",
-  paid: "Paid",
-  void: "Void",
-  refunded: "Refunded",
-};
-export const INVOICE_STATUS_TONE: Record<InvoiceStatus, Tone> = {
-  draft: "neutral",
-  issued: "amber",
-  partially_paid: "champagne",
-  paid: "sage",
-  void: "neutral",
-  refunded: "violet",
-};
+export { INVOICE_STATUS_LABEL, INVOICE_STATUS_TONE, PACKAGE_STATUS_LABEL, PACKAGE_STATUS_TONE } from "@/lib/status";
 
 export const METHODS: PaymentMethod[] = ["upi", "cash", "card", "net_banking"];
 export const METHOD_LABEL: Record<PaymentMethod, string> = { upi: "UPI", cash: "Cash", card: "Card", net_banking: "Net banking" };
@@ -167,8 +150,6 @@ export const METHOD_COLOR: Record<PaymentMethod, string> = { upi: "#0f9f8f", cas
 
 export const KIND_LABEL: Record<InvoiceItemKind, string> = { service: "Service", package: "Package", product: "Product", other: "Other" };
 
-export const PACKAGE_STATUS_LABEL: Record<PatientPackageStatus, string> = { active: "Active", completed: "Completed", expired: "Expired", cancelled: "Cancelled" };
-export const PACKAGE_STATUS_TONE: Record<PatientPackageStatus, Tone> = { active: "teal", completed: "sage", expired: "rose", cancelled: "neutral" };
 
 export const CATEGORY_LABEL: Record<InventoryCategory, string> = {
   medicine: "Medicine",

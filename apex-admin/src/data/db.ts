@@ -150,7 +150,18 @@ export type DbErrorHint =
   | "invalid_range"
   | "invalid_group_by"
   | "rate_limited"
-  | "invalid_name";
+  | "invalid_name"
+  /** owner/admin/dermatologist session is not aal2 while clinic_settings.require_mfa is on */
+  | "mfa_required"
+  /** queue_notification: p_to_phone is not the patient's/lead's own number (non-admins) */
+  | "recipient_not_allowed"
+  /** queue_notification: p_variables keys must match ^[a-z_]{1,40}$ (object only) */
+  | "invalid_variables"
+  /** consultation insert: the appointment is booked with another dermatologist */
+  | "not_your_appointment"
+  /** record_payment: non-admins can only record payments dated today (clinic date) */
+  | "payment_date_not_today"
+  | "package_in_use";
 /** PostgrestError.code values used for conflicts besides the hints. */
 export const DB_ERROR_CODES = {
   /** exclusion constraint appointments_no_double_booking: the slot is taken */
@@ -352,6 +363,10 @@ export type Database = {
           whatsapp_status: WhatsappStatus;
           enquiry_retention_days: number;
           idle_timeout_minutes: number;
+          /** owner/admin/dermatologist need an aal2 (TOTP) session to touch patient data */
+          require_mfa: boolean;
+          /** clinic-wide cap on website enquiries per rolling hour */
+          enquiry_hourly_cap: number;
           prescription_footer: string | null;
           invoice_footer: string | null;
           created_at: string;
@@ -373,6 +388,8 @@ export type Database = {
           whatsapp_status?: WhatsappStatus;
           enquiry_retention_days?: number;
           idle_timeout_minutes?: number;
+          require_mfa?: boolean;
+          enquiry_hourly_cap?: number;
           prescription_footer?: string | null;
           invoice_footer?: string | null;
           created_at?: string;
@@ -492,6 +509,10 @@ export type Database = {
           merged_into: string | null;
           source: LeadSource;
           admin_notes: string | null;
+          /** data-processing consent: when, notice version, channel (e.g. 'website', 'walk_in') */
+          consent_at: string | null;
+          consent_version: string | null;
+          consent_channel: string | null;
           created_by: string | null;
           created_at: string;
           updated_at: string;
@@ -499,6 +520,10 @@ export type Database = {
         Insert: {
           id?: string;
           patient_no?: string;
+          consent_at?: string | null;
+          consent_version?: string | null;
+          /** ^[a-z_]{1,40}$ */
+          consent_channel?: string | null;
           full_name: string;
           /** any Indian mobile format; normalised to +91XXXXXXXXXX */
           phone_e164: string;
@@ -535,6 +560,9 @@ export type Database = {
           notes: string | null;
           uploaded_by: string | null;
           uploaded_at: string;
+          /** soft delete via rpc('delete_patient_document'); such rows are visible to owner/admin only */
+          deleted_at: string | null;
+          deleted_by: string | null;
         };
         Insert: {
           id?: string;
@@ -580,6 +608,7 @@ export type Database = {
           follow_up_date: string | null;
           patient_id: string | null;
           consent_at: string | null;
+          consent_version: string | null;
           archived_at: string | null;
           created_by: string | null;
           created_at: string;
@@ -1255,6 +1284,8 @@ export type Database = {
           /** Cloud API send attempts; a failed message is retried in place via whatsapp-send */
           attempts: number;
           last_attempt_at: string | null;
+          /** 'system' = queued by a trigger/job; 'manual' = queued by staff (60/hour/user) */
+          origin: "system" | "manual";
         };
         /** create through rpc('queue_notification') */
         Insert: never;
@@ -1473,6 +1504,39 @@ export type Database = {
         Args: Record<PropertyKey, never>;
         Returns: { staff_id: string; invited_at: string | null; email_confirmed_at: string | null; last_sign_in_at: string | null }[];
       };
+      /** true when this session satisfies the MFA rule (use to route to enrolment / step-up) */
+      mfa_ok: { Args: Record<PropertyKey, never>; Returns: boolean };
+
+      /* audited clinical reads (owner/admin have no direct SELECT on clinical tables) */
+      /** owner/admin/dermatologist; logs ACCESS first; hint 'mfa_required' at aal1 */
+      open_consultation: {
+        Args: { p_id: string; p_purpose?: string | null };
+        Returns: OpenConsultationResult;
+      };
+      /** owner/admin/dermatologist, or receptionist for finalised prescriptions; logs ACCESS first */
+      open_prescription: {
+        Args: { p_id: string; p_purpose?: string | null };
+        Returns: OpenPrescriptionResult;
+      };
+
+      /** PHI-minimised list (no clinical text); owner/admin/dermatologist with MFA; p_limit max 200 */
+      list_consultation_index: {
+        Args: ClinicalIndexArgs & { p_status?: ConsultationStatus | null };
+        Returns: ConsultationIndexRow[];
+      };
+      /** PHI-minimised list (no medicines/diagnosis); owner/admin/dermatologist with MFA; p_limit max 200 */
+      list_prescription_index: {
+        Args: ClinicalIndexArgs & { p_status?: PrescriptionStatus | null };
+        Returns: PrescriptionIndexRow[];
+      };
+
+      /* privacy / data governance */
+      /** owner/admin: record a CSV/print export (only filter KEYS are stored) */
+      log_export: { Args: { p_kind: string; p_rows: number; p_filters?: Json }; Returns: undefined };
+      /** owner/admin (aal2): permanently erase an enquiry + its activities, patient-less messages and audit copies */
+      erase_lead: { Args: { p_lead_id: string }; Returns: undefined };
+      /** soft-delete a document (owner/admin/dermatologist; receptionist: consent/id_proof only) */
+      delete_patient_document: { Args: { p_id: string }; Returns: undefined };
 
       /* reports (all dates are clinic dates YYYY-MM-DD, inclusive) */
       report_overview: { Args: { p_from: string; p_to: string }; Returns: ReportOverview };
@@ -1547,12 +1611,76 @@ export function patientDocumentPath(patientId: string, category: DocumentCategor
   return `patients/${patientId}/${category}/${objectUuid}-${safe}`;
 }
 
+/**
+ * Shared filters of list_consultation_index / list_prescription_index (dates = clinic dates YYYY-MM-DD).
+ * NOTE: must stay a `type` alias (not an interface): supabase-js requires RPC Args to be
+ * assignable to Record<string, unknown>, which interfaces are not.
+ */
+export type ClinicalIndexArgs = {
+  p_patient_id?: string | null;
+  p_from?: string | null;
+  p_to?: string | null;
+  p_limit?: number;
+  p_offset?: number;
+};
+/** list_consultation_index() row: metadata only. */
+export interface ConsultationIndexRow {
+  id: string;
+  appointment_id: string;
+  patient_id: string;
+  patient_name: string;
+  patient_no: string;
+  dermatologist_id: string;
+  status: ConsultationStatus;
+  consulted_at: string;
+  finalised_at: string | null;
+  has_addenda: boolean;
+  /** total rows matching the filters (for paging) */
+  total_count: number;
+}
+/** list_prescription_index() row: metadata only. */
+export interface PrescriptionIndexRow {
+  id: string;
+  rx_no: string | null;
+  patient_id: string;
+  patient_name: string;
+  patient_no: string;
+  consultation_id: string | null;
+  dermatologist_id: string;
+  status: PrescriptionStatus;
+  created_at: string;
+  finalised_at: string | null;
+  item_count: number;
+  total_count: number;
+}
+
+/** open_consultation() result. */
+export interface OpenConsultationResult {
+  consultation: Database["public"]["Tables"]["consultations"]["Row"];
+  addenda: Database["public"]["Tables"]["consultation_addenda"]["Row"][];
+}
+/** open_prescription() result. */
+export interface OpenPrescriptionResult {
+  prescription: Database["public"]["Tables"]["prescriptions"]["Row"];
+  items: Database["public"]["Tables"]["prescription_items"]["Row"][];
+}
+
 /** Edge Function names (supabase.functions.invoke). */
 export const EDGE_FUNCTIONS = {
   publicEnquiry: "public-enquiry",
   staffAdmin: "staff-admin",
   whatsappSend: "whatsapp-send",
+  /** the only download path for patient documents */
+  documentUrl: "document-url",
 } as const;
+
+/**
+ * document-url: POST { document_id, purpose? } with the user's session.
+ * Checks access under RLS, logs ACCESS server-side, returns a 60-second signed URL.
+ * Errors: 401 not signed in, 404 not found / not visible (incl. soft-deleted or MFA not met).
+ */
+export type DocumentUrlRequest = { document_id: string; purpose?: string };
+export type DocumentUrlResponse = { url: string; expires_in: 60; file_name: string; mime: string } | { error: string };
 
 /** staff-admin request bodies. */
 export type StaffAdminRequest =
@@ -1560,7 +1688,8 @@ export type StaffAdminRequest =
   | { action: "set_role"; staff_id: string; role: StaffRole }
   | { action: "deactivate"; staff_id: string }
   | { action: "reactivate"; staff_id: string };
-export type StaffAdminResponse = { ok: true; staff_id: string } | { ok: false; error: string };
+/** staff-admin: owner/admin with an aal2 session; granting owner/admin is owner-only (code 'mfa_required' when MFA is missing). */
+export type StaffAdminResponse = { ok: true; staff_id: string } | { ok: false; error: string; code?: "mfa_required" };
 
 /** whatsapp-send request/response. */
 export type WhatsappSendRequest = { notification_id: string } | { action: "status" };

@@ -38,6 +38,55 @@ export function useRealtimeInvalidate(table: string, keys: QueryKey[], enabled =
   }, [table, keySig, enabled, qc]);
 }
 
+/**
+ * Search text made safe for PostgREST filter strings (`or(...)`, `ilike`): strips the characters
+ * with meaning there (% _ , ( ) . * \ " ' :), collapses spaces and caps the length. Use for EVERY
+ * user-typed search term.
+ */
+export function safeTerm(q: string | null | undefined) {
+  return (q ?? "").replace(/[%_,().*\\"':]/g, " ").replace(/\s+/g, " ").trim().slice(0, 60);
+}
+
+/** PostgREST answers 416 / PGRST103 when a page starts past the last row (the list shrank). */
+export function isRangeNotSatisfiable(e: unknown) {
+  const x = e as { code?: string; message?: string } | null;
+  return !!x && (x.code === "PGRST103" || /range not satisfiable/i.test(x.message ?? ""));
+}
+
+type PageResponse = PromiseLike<{ data: unknown; error: unknown; count?: number | null }>;
+
+/**
+ * Fetch one page of a list built with `{ count: "exact" }`. `run(from, to)` applies `.range(from, to)`
+ * to the query. If the requested page no longer exists (rows were removed or filtered away, giving
+ * an empty page or a 416), the last existing page is returned instead and `page` says which one;
+ * the <Pagination> control then moves the page state there.
+ */
+export async function fetchPage<Row>(
+  run: (from: number, to: number) => PageResponse,
+  page: number,
+  pageSize: number,
+): Promise<{ rows: Row[]; total: number; page: number }> {
+  const requested = Math.max(1, Math.floor(page) || 1);
+  const at = (p: number) => run((p - 1) * pageSize, p * pageSize - 1);
+  let p = requested;
+  let res = await at(p);
+  if (res.error) {
+    if (p === 1 || !isRangeNotSatisfiable(res.error)) throw res.error;
+    p = 1; // learn the current total from the first page
+    res = await at(p);
+    if (res.error) throw res.error;
+  }
+  let total = res.count ?? 0;
+  const last = Math.max(1, Math.ceil(total / pageSize));
+  if (requested > last && p !== last) {
+    p = last;
+    res = await at(p);
+    if (res.error) throw res.error;
+    total = res.count ?? total;
+  }
+  return { rows: (res.data ?? []) as Row[], total, page: Math.min(p, Math.max(1, Math.ceil(total / pageSize))) };
+}
+
 /** India calendar-day bounds as ISO timestamps, for timestamptz range filters. */
 export function istDayRange(dateISO: string) {
   return {

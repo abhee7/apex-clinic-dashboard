@@ -1,6 +1,8 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { db } from "@/lib/supabase";
-import { istDayRange, must } from "@/data/api/common";
+import { fetchPage, istDayRange, must } from "@/data/api/common";
+import { openPrescription } from "@/data/api/security";
+import { useAuth } from "@/auth";
 import type { MedicationRoute, PrescriptionRow, PrescriptionStatus, Tables, TablesInsert } from "@/data/db";
 import { safeSearchTerm } from "@/features/patients/format";
 import type { ConsultPatient } from "@/data/api/consultations";
@@ -96,10 +98,9 @@ export function usePrescriptionList(f: PrescriptionListFilters) {
         if (/^rx[-\s]?\d+$/i.test(term)) q = q.ilike("rx_no", `%${term.replace(/\D/g, "")}%`);
         else q = q.or(`full_name.ilike.%${term}%,patient_no.ilike.%${term}%`, { referencedTable: "patients" });
       }
-      const start = (f.page - 1) * f.pageSize;
-      const res = await q.order("created_at", { ascending: false }).range(start, start + f.pageSize - 1);
-      if (res.error) throw res.error;
-      return { rows: (res.data ?? []) as unknown as PrescriptionListRow[], total: res.count ?? 0 };
+      const ordered = q.order("created_at", { ascending: false });
+      const r = await fetchPage<PrescriptionListRow>((from, to) => ordered.range(from, to), f.page, f.pageSize);
+      return { rows: r.rows, total: r.total };
     },
   });
 }
@@ -113,12 +114,25 @@ export interface PrescriptionDetail extends PrescriptionRow {
 }
 
 export function usePrescription(id: string | null | undefined) {
+  // Owner/admin have no direct SELECT on prescriptions: open_prescription logs the access and returns it.
+  const { role } = useAuth();
+  const viaRpc = role === "owner" || role === "admin";
   return useQuery({
-    queryKey: ["prescriptions", "detail", id],
+    queryKey: ["prescriptions", "detail", id, viaRpc],
     enabled: !!id,
-    staleTime: 0,
+    staleTime: viaRpc ? Infinity : 0,
     refetchOnWindowFocus: false,
     queryFn: async () => {
+      if (viaRpc) {
+        const r = await openPrescription<PrescriptionRow, PrescriptionItem>(id!, "open");
+        const patient = must(await db().from("patients").select(PATIENT_COLS).eq("id", r.prescription.patient_id).maybeSingle());
+        return {
+          ...r.prescription,
+          patient,
+          items: [...(r.items ?? [])].sort((a, b) => a.position - b.position),
+          consultation: null, // consultations are read through open_consultation (linked from the consultation page)
+        } as unknown as PrescriptionDetail;
+      }
       const row = must(
         await db()
           .from("prescriptions")

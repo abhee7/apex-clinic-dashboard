@@ -1,7 +1,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { db } from "@/lib/supabase";
-import { istDayRange, must } from "./common";
-import { safeTerm, type AppointmentFull } from "./appointments";
+import { fetchPage, istDayRange, must, safeTerm } from "./common";
+import type { AppointmentFull } from "./appointments";
 import type { LeadActivityKind, LeadRow, LeadSource, LeadStatus, Tables, TablesInsert, TablesUpdate } from "@/data/db";
 import { addDaysISO } from "@/lib/dates";
 import { istToday } from "@/features/appointments/schedule";
@@ -135,13 +135,11 @@ export function useLeadList(a: LeadListArgs) {
     placeholderData: keepPreviousData,
     queryFn: async () => {
       const s = sortColumn(a.sort);
-      const from = (a.page - 1) * a.pageSize;
-      const res = await filteredLeads(a.filters, a.search, a.me, "*")
+      const ordered = filteredLeads(a.filters, a.search, a.me, "*")
         .order(s.column, { ascending: s.ascending, nullsFirst: s.nullsFirst })
-        .order("created_at", { ascending: false })
-        .range(from, from + a.pageSize - 1);
-      if (res.error) throw res.error;
-      return { rows: (res.data ?? []) as unknown as LeadRow[], count: res.count ?? 0 };
+        .order("created_at", { ascending: false });
+      const r = await fetchPage<LeadRow>((from, to) => ordered.range(from, to), a.page, a.pageSize);
+      return { rows: r.rows, count: r.total };
     },
   });
 }

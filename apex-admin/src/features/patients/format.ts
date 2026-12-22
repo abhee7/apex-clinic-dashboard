@@ -1,13 +1,4 @@
-import type {
-  AppointmentStatus,
-  AppointmentType,
-  DocumentCategory,
-  Gender,
-  InvoiceStatus,
-  LeadSource,
-  PatientPackageStatus,
-  PatientStatus,
-} from "@/data/db";
+import type { AppointmentType, DocumentCategory, Gender, LeadSource, PatientStatus } from "@/data/db";
 
 /*
  * Labels, tones and clinic-time formatting shared by the patients, consultations and
@@ -41,26 +32,14 @@ export const STAFF_SOURCES: LeadSource[] = ["walk_in", "phone", "whatsapp", "ins
 export const PATIENT_STATUS_LABEL: Record<PatientStatus, string> = { active: "Active", inactive: "Inactive", merged: "Merged" };
 export const PATIENT_STATUS_TONE: Record<PatientStatus, Tone> = { active: "sage", inactive: "neutral", merged: "violet" };
 
-export const APPOINTMENT_STATUS_LABEL: Record<AppointmentStatus, string> = {
-  requested: "Requested",
-  confirmed: "Confirmed",
-  checked_in: "Checked in",
-  in_consultation: "In consultation",
-  completed: "Completed",
-  cancelled: "Cancelled",
-  rejected: "Rejected",
-  no_show: "No-show",
-};
-export const APPOINTMENT_STATUS_TONE: Record<AppointmentStatus, Tone> = {
-  requested: "amber",
-  confirmed: "teal",
-  checked_in: "violet",
-  in_consultation: "navy",
-  completed: "sage",
-  cancelled: "neutral",
-  rejected: "neutral",
-  no_show: "rose",
-};
+export {
+  APPOINTMENT_STATUS_LABEL,
+  APPOINTMENT_STATUS_TONE,
+  INVOICE_STATUS_LABEL,
+  INVOICE_STATUS_TONE,
+  PACKAGE_STATUS_LABEL,
+  PACKAGE_STATUS_TONE,
+} from "@/lib/status";
 
 export const APPOINTMENT_TYPE_LABEL: Record<AppointmentType, string> = {
   first_consultation: "First consultation",
@@ -72,35 +51,6 @@ export const APPOINTMENT_TYPE_LABEL: Record<AppointmentType, string> = {
   treatment_review: "Treatment review",
 };
 
-export const INVOICE_STATUS_LABEL: Record<InvoiceStatus, string> = {
-  draft: "Draft",
-  issued: "Issued",
-  partially_paid: "Part paid",
-  paid: "Paid",
-  void: "Void",
-  refunded: "Refunded",
-};
-export const INVOICE_STATUS_TONE: Record<InvoiceStatus, Tone> = {
-  draft: "neutral",
-  issued: "amber",
-  partially_paid: "champagne",
-  paid: "sage",
-  void: "neutral",
-  refunded: "violet",
-};
-
-export const PACKAGE_STATUS_LABEL: Record<PatientPackageStatus, string> = {
-  active: "Active",
-  completed: "Completed",
-  expired: "Expired",
-  cancelled: "Cancelled",
-};
-export const PACKAGE_STATUS_TONE: Record<PatientPackageStatus, Tone> = {
-  active: "teal",
-  completed: "sage",
-  expired: "rose",
-  cancelled: "neutral",
-};
 
 export const DOCUMENT_CATEGORY_LABEL: Record<DocumentCategory, string> = {
   consent: "Consent form",
@@ -205,10 +155,8 @@ export function formatE164(phone: string | null | undefined) {
   return d.length === 10 ? `+91 ${d.slice(0, 5)} ${d.slice(5)}` : phone;
 }
 
-/** Strip characters with meaning inside PostgREST or()/ilike filters. */
-export function safeSearchTerm(q: string) {
-  return q.replace(/[%_,().*\\:"']/g, " ").replace(/\s+/g, " ").trim().slice(0, 60);
-}
+/** Shared search sanitiser (data/api/common). */
+export { safeTerm as safeSearchTerm } from "@/data/api/common";
 
 export function formatBytes(n: number) {
   if (n < 1024) return `${n} B`;

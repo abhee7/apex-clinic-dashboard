@@ -45,6 +45,9 @@ export function errorMessage(err: unknown, fallback = "Something went wrong. Ple
   if (typeof err === "object") {
     const e = err as { message?: string; code?: string; details?: string; hint?: string };
     if (e.code === "23P01") return "That time overlaps another appointment for this dermatologist.";
+    if (e.hint === "recipient_not_allowed") return "This number can't be messaged from here (it isn't linked to this patient or enquiry).";
+    if (e.hint === "rate_limited") return "Too many requests in a short time. Please wait a little and try again.";
+    if (e.hint === "mfa_required" || /aal2|assurance level/i.test(e.message ?? "")) return "Two-step verification is required for this. Sign in again with your authenticator code.";
     if (e.code === "23505") return "A record with these details already exists.";
     if (e.code === "42501" || /row-level security|permission denied/i.test(e.message ?? "")) return "You don't have permission to do that.";
     if (e.code === "PGRST301" || /JWT expired/i.test(e.message ?? "")) return "Your session has expired. Please sign in again.";

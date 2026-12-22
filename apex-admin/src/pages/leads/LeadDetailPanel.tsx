@@ -1,5 +1,8 @@
-import { useRef, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
+import { eraseLead } from "@/data/api/security";
+import { can } from "@/lib/permissions";
 import {
   Archive,
   BellRing,
@@ -17,6 +20,7 @@ import {
   Quote,
   Radio,
   Stethoscope,
+  Trash2,
   UserCheck,
   UserRound,
   Users,
@@ -25,7 +29,7 @@ import {
 import type { LeadRow, StaffRole } from "@/data/db";
 import { useLead, useLeadAppointments, useUpdateLead } from "@/data/api/leads";
 import type { ServiceRow, StaffDirRow } from "@/data/api/appointments";
-import { Avatar, Badge, Button, DetailList, FloatingMenu, Select, SlideOver, Skeleton, useToast } from "@/components/ui";
+import { Avatar, Badge, Button, ConfirmDialog, DetailList, FloatingMenu, Select, SlideOver, Skeleton, useToast } from "@/components/ui";
 import { errorMessage } from "@/lib/supabase";
 import { formatDate, formatPhone, formatWeekday, timeAgo } from "@/lib/utils";
 import { mailtoHref, telHref } from "@/lib/contact";
@@ -73,7 +77,39 @@ export function LeadDetailPanel({
   const shown = leadId ? q.data ?? null : last.current;
   const open = !!leadId;
 
+  // Right to erasure (owner/admin): removes the enquiry, its history and its patient-less messages.
+  const toast = useToast();
+  const qc = useQueryClient();
+  const canErase = can(role, "lead.erase");
+  const [erasing, setErasing] = useState<LeadRow | null>(null);
+  const [eraseBusy, setEraseBusy] = useState(false);
+  const runErase = async (lead: LeadRow) => {
+    setEraseBusy(true);
+    try {
+      await eraseLead(lead.id);
+      toast({ title: "Enquiry erased", description: `${lead.lead_no} and its history were removed permanently.` });
+      onClose();
+      void qc.invalidateQueries({ queryKey: ["leads"] });
+      void qc.invalidateQueries({ queryKey: ["shell"] });
+      void qc.invalidateQueries({ queryKey: ["appointments", "requests"] });
+    } catch (e) {
+      toast({ tone: "error", title: errorMessage(e) });
+    } finally {
+      setEraseBusy(false);
+    }
+  };
+
   return (
+    <>
+    <ConfirmDialog
+      open={!!erasing}
+      onClose={() => setErasing(null)}
+      danger
+      title={`Erase ${erasing?.full_name ?? "this enquiry"} permanently?`}
+      description="Use this for a data-protection erasure request. It permanently deletes the enquiry, its contact history and any messages not linked to a patient, including their audit copies; only a record that an erasure happened is kept. A patient record created from it is not affected. This can't be undone."
+      confirmLabel="Erase permanently"
+      onConfirm={() => erasing && void runErase(erasing)}
+    />
     <SlideOver
       open={open}
       onClose={onClose}
@@ -86,6 +122,11 @@ export function LeadDetailPanel({
             <Button variant="ghost" size="sm" icon={Archive} onClick={() => actions.archive(shown, !shown.archived_at)}>
               {shown.archived_at ? "Restore" : "Archive"}
             </Button>
+            {canErase && (
+              <Button variant="ghost" size="sm" icon={Trash2} className="text-rose-600 hover:bg-rose-50 hover:text-rose-700" loading={eraseBusy} onClick={() => setErasing(shown)}>
+                Erase permanently
+              </Button>
+            )}
             {shown.status !== "lost" && shown.status !== "converted" && (
               <Button variant="ghost" size="sm" icon={XCircle} onClick={() => actions.changeStatus(shown, "lost")}>
                 Mark lost
@@ -110,6 +151,7 @@ export function LeadDetailPanel({
         </div>
       )}
     </SlideOver>
+    </>
   );
 }
 

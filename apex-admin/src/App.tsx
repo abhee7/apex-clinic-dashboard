@@ -1,7 +1,7 @@
 import { Suspense } from "react";
 import { HashRouter, Navigate, Route, Routes } from "react-router-dom";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { AuthProvider, RequireArea, RequireAuth } from "@/auth";
+import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { AuthProvider, RequireArea, RequireAuth, reportApiError } from "@/auth";
 import { ToastProvider } from "@/components/ui";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { NAV } from "@/components/layout/nav";
@@ -11,6 +11,9 @@ import Login from "@/pages/Login";
 import SetupRequired from "@/pages/SetupRequired";
 
 const queryClient = new QueryClient({
+  // Expired sessions and deactivated accounts surface as API errors: let auth re-check them.
+  queryCache: new QueryCache({ onError: reportApiError }),
+  mutationCache: new MutationCache({ onError: reportApiError }),
   defaultOptions: {
     queries: { staleTime: 30_000, refetchOnWindowFocus: true, retry: 1 },
     mutations: { retry: 0 },

@@ -64,7 +64,11 @@ export type Action =
   | "inventory.recordSale"
   | "inventory.recordConsumption"
   | "settings.clinic"
-  | "staff.manage";
+  | "staff.manage"
+  | "lead.export" // bulk CSV of enquiries (personal data): owner/admin, logged with log_export
+  | "invoice.export" // bulk CSV of invoices: owner/admin, logged with log_export
+  | "document.delete" // soft-delete patient documents (delete_patient_document)
+  | "lead.erase"; // permanent erasure of an enquiry (data-protection request)
 
 const ACTION_ROLES: Record<Action, StaffRole[]> = {
   "lead.write": ["owner", "admin", "receptionist"],
@@ -83,6 +87,11 @@ const ACTION_ROLES: Record<Action, StaffRole[]> = {
   "inventory.recordConsumption": ["owner", "admin", "dermatologist", "staff"],
   "settings.clinic": ADMIN,
   "staff.manage": ADMIN,
+  "lead.export": ADMIN,
+  "invoice.export": ADMIN,
+  "document.delete": ["owner", "admin", "dermatologist", "receptionist"], // receptionist: non-clinical categories only
+
+  "lead.erase": ADMIN,
 };
 
 export function canOpen(role: StaffRole | undefined, area: Area) {

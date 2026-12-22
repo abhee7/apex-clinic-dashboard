@@ -255,6 +255,10 @@ create table public.clinic_settings (
   whatsapp_status public.whatsapp_status not null default 'not_configured',
   enquiry_retention_days integer not null default 180 check (enquiry_retention_days between 30 and 3650),
   idle_timeout_minutes integer not null default 30 check (idle_timeout_minutes between 5 and 240),
+  -- owner/admin/dermatologist must have completed MFA (JWT aal2) to touch PHI
+  require_mfa boolean not null default true,
+  -- clinic-wide cap on website enquiries per rolling hour (abuse brake)
+  enquiry_hourly_cap integer not null default 30 check (enquiry_hourly_cap between 1 and 1000),
   prescription_footer text,
   invoice_footer text,
   created_at timestamptz not null default now(),
@@ -355,7 +359,39 @@ as $$
   select coalesce(public.auth_role() = any (p_roles), false);
 $$;
 
+-- MFA gate used by RESTRICTIVE policies on every PHI table and by SECURITY
+-- DEFINER functions that return PHI: owner/admin/dermatologist sessions must be
+-- aal2 (TOTP verified) while clinic_settings.require_mfa is on (default).
+-- Receptionist and staff roles are not gated. Missing settings row = required.
+create or replace function public.mfa_ok()
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select coalesce(auth.jwt() ->> 'aal', '') = 'aal2'
+      or not public.has_role('owner', 'admin', 'dermatologist')
+      or not coalesce((select cs.require_mfa from public.clinic_settings cs where cs.id), true);
+$$;
+
+create or replace function public.require_mfa_ok()
+returns void
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+begin
+  if not public.is_privileged_context() and not public.mfa_ok() then
+    raise exception 'Two-factor authentication is required for this account' using errcode = '42501', hint = 'mfa_required';
+  end if;
+end;
+$$;
+
 -- Guards on staff changes made through the API:
+--  * only an owner may grant/alter/remove the owner or admin role, or
+--    deactivate an admin;
 --  * only an owner may grant/alter/remove the owner role;
 --  * nobody may change their own role or deactivate themselves;
 --  * at least one active owner must remain.
@@ -369,8 +405,8 @@ declare
   actor_role public.staff_role := public.auth_role();
 begin
   if tg_op = 'INSERT' then
-    if new.role = 'owner' and auth.uid() is not null and actor_role is distinct from 'owner' then
-      raise exception 'Only an owner can create another owner' using errcode = '42501', hint = 'owner_only';
+    if new.role in ('owner', 'admin') and auth.uid() is not null and actor_role is distinct from 'owner' then
+      raise exception 'Only an owner can create an owner or admin account' using errcode = '42501', hint = 'owner_only';
     end if;
     new.email := lower(trim(new.email));
     return new;
@@ -381,13 +417,13 @@ begin
   new.email := lower(trim(new.email));
 
   if auth.uid() is not null then
-    if (old.role = 'owner' or new.role = 'owner') and new.role is distinct from old.role
+    if (old.role in ('owner', 'admin') or new.role in ('owner', 'admin')) and new.role is distinct from old.role
        and actor_role is distinct from 'owner' then
-      raise exception 'Only an owner can change the owner role' using errcode = '42501', hint = 'owner_only';
+      raise exception 'Only an owner can grant or remove the owner or admin role' using errcode = '42501', hint = 'owner_only';
     end if;
-    if old.role = 'owner' and actor_role is distinct from 'owner'
+    if old.role in ('owner', 'admin') and actor_role is distinct from 'owner'
        and (new.is_active is distinct from old.is_active or new.email is distinct from old.email) then
-      raise exception 'Only an owner can modify an owner account' using errcode = '42501', hint = 'owner_only';
+      raise exception 'Only an owner can deactivate or re-address an owner or admin account' using errcode = '42501', hint = 'owner_only';
     end if;
     if old.id = auth.uid() and (new.role is distinct from old.role or new.is_active is distinct from old.is_active) then
       raise exception 'You cannot change your own role or deactivate yourself' using errcode = '42501', hint = 'self_change';
@@ -554,7 +590,7 @@ begin
     auth.uid(),
     public.audit_actor_role(),
     tg_table_name,
-    coalesce(v_new ->> 'id', v_old ->> 'id'),
+    coalesce(v_new ->> 'id', v_old ->> 'id', v_new ->> 'key', v_old ->> 'key', v_new ->> 'holiday_date', v_old ->> 'holiday_date'),
     tg_op,
     v_cols,
     v_changed
@@ -582,9 +618,29 @@ $$;
 create trigger audit_log_protect before update or delete on public.audit_log
   for each row execute function public.protect_audit_log();
 
+-- TRUNCATE bypasses row triggers: block it with a statement trigger.
+create or replace function public.protect_audit_log_truncate()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  raise exception 'The audit log cannot be truncated' using errcode = '42501', hint = 'append_only';
+end;
+$$;
+
+create trigger audit_log_no_truncate before truncate on public.audit_log
+  for each statement execute function public.protect_audit_log_truncate();
+
 create trigger staff_audit after insert or update or delete on public.staff
   for each row execute function public.audit_row();
 create trigger clinic_settings_audit after insert or update on public.clinic_settings
   for each row execute function public.audit_row();
 create trigger staff_leave_audit after insert or update or delete on public.staff_leave
+  for each row execute function public.audit_row();
+create trigger staff_availability_audit after insert or update or delete on public.staff_availability
+  for each row execute function public.audit_row();
+create trigger clinic_holidays_audit after insert or update or delete on public.clinic_holidays
+  for each row execute function public.audit_row();
+create trigger services_audit after insert or update or delete on public.services
   for each row execute function public.audit_row();
