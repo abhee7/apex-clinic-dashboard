@@ -54,13 +54,16 @@ enroll_enabled = true
 verify_enabled = true
 
 [auth.email]
-enable_signup = false
+# Keep the email provider ON (staff sign in with email + password). In CLI v3+
+# `enable_signup` here is an alias for `enabled` and turns email login off;
+# new sign-ups are blocked by [auth] enable_signup = false above.
+enabled = true
 double_confirm_changes = true
 enable_confirmations = true
 secure_password_change = true
 
 [auth.sms]
-enable_signup = false
+enabled = false
 
 [edge_runtime]
 enabled = true
