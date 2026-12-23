@@ -106,7 +106,9 @@ export function DataPrivacyTab({ settings, isAdmin }: { settings: ClinicSettings
               messages. {isAdmin && <Link to="/settings?tab=clinic" className="font-medium text-brand-700 hover:underline">Change this in Clinic</Link>}
             </li>
             <li>
-              <span className="font-medium text-ink-900">Audit log</span> entries are permanent and read-only (owners and administrators can view them).
+              <span className="font-medium text-ink-900">Audit log</span> entries are read-only and kept for accountability (owners and administrators can view
+              them). Nobody can edit them. The only removals are entries about enquiries that are purged after the retention period above, or erased on a
+              data-protection request; each purge or erasure is itself recorded, without the personal data.
             </li>
             <li>
               <span className="font-medium text-ink-900">Backups</span> come from Supabase's daily backups. Turning on point-in-time recovery in Supabase is recommended.

@@ -1,9 +1,10 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { db } from "@/lib/supabase";
 import { fetchPage, istDayRange, must } from "@/data/api/common";
-import { openPrescription } from "@/data/api/security";
+import { INDEX_MAX_LIMIT, listPrescriptionIndex, openPrescription } from "@/data/api/security";
+import { patientIdsForSearch } from "@/data/api/consultations";
 import { useAuth } from "@/auth";
-import type { MedicationRoute, PrescriptionRow, PrescriptionStatus, Tables, TablesInsert } from "@/data/db";
+import type { MedicationRoute, PrescriptionIndexRow, PrescriptionRow, PrescriptionStatus, Tables, TablesInsert } from "@/data/db";
 import { safeSearchTerm } from "@/features/patients/format";
 import type { ConsultPatient } from "@/data/api/consultations";
 
@@ -80,11 +81,50 @@ export interface PrescriptionListRow {
   patients: ConsultPatient;
 }
 
+function indexToListRow(r: PrescriptionIndexRow): PrescriptionListRow {
+  return {
+    id: r.id,
+    rx_no: r.rx_no,
+    status: r.status,
+    diagnosis: null, // metadata only for owner/admin
+    created_at: r.created_at,
+    finalised_at: r.finalised_at,
+    dermatologist_id: r.dermatologist_id,
+    consultation_id: r.consultation_id,
+    patients: { id: r.patient_id, full_name: r.patient_name, patient_no: r.patient_no, gender: null, date_of_birth: null, age_years: null, phone_e164: "", status: "active" },
+  };
+}
+
+/**
+ * Owner/admin: list_prescription_index (metadata only). Filters the RPC doesn't take (dermatologist,
+ * RX number, patient search) are applied to at most 200 rows per matched patient and paged here.
+ */
+async function prescriptionIndexPage(f: PrescriptionListFilters) {
+  const base = { p_status: f.status === "all" ? null : f.status, p_from: f.from || null, p_to: f.to || null };
+  const term = safeSearchTerm(f.q);
+  const rxTerm = term && /^rx[-\s]?\d+$/i.test(term) ? term.replace(/\D/g, "") : "";
+  const clientSide = !!term || f.dermatologistId !== "all";
+  if (!clientSide) {
+    const r = await listPrescriptionIndex({ ...base, p_patient_id: f.patientId, p_limit: f.pageSize, p_offset: (f.page - 1) * f.pageSize });
+    return { rows: r.rows.map(indexToListRow), total: r.total };
+  }
+  const patientIds = f.patientId ? [f.patientId] : term && !rxTerm ? await patientIdsForSearch(term) : [null];
+  let all = (await Promise.all(patientIds.map((id) => listPrescriptionIndex({ ...base, p_patient_id: id, p_limit: INDEX_MAX_LIMIT, p_offset: 0 })))).flatMap((r) => r.rows);
+  if (rxTerm) all = all.filter((r) => (r.rx_no ?? "").includes(rxTerm));
+  if (f.dermatologistId !== "all") all = all.filter((r) => r.dermatologist_id === f.dermatologistId);
+  all.sort((a, b) => b.created_at.localeCompare(a.created_at));
+  const start = (f.page - 1) * f.pageSize;
+  return { rows: all.slice(start, start + f.pageSize).map(indexToListRow), total: all.length };
+}
+
 export function usePrescriptionList(f: PrescriptionListFilters) {
+  const { role } = useAuth();
+  const viaIndex = role === "owner" || role === "admin";
   return useQuery({
-    queryKey: ["prescriptions", "list", f],
+    queryKey: ["prescriptions", "list", f, viaIndex],
     placeholderData: keepPreviousData,
     queryFn: async () => {
+      if (viaIndex) return prescriptionIndexPage(f);
       let q = db()
         .from("prescriptions")
         .select(`id, rx_no, status, diagnosis, created_at, finalised_at, dermatologist_id, consultation_id, patients!inner(${PATIENT_COLS})`, { count: "exact" });
@@ -124,7 +164,7 @@ export function usePrescription(id: string | null | undefined) {
     refetchOnWindowFocus: false,
     queryFn: async () => {
       if (viaRpc) {
-        const r = await openPrescription<PrescriptionRow, PrescriptionItem>(id!, "open");
+        const r = await openPrescription(id!, "open");
         const patient = must(await db().from("patients").select(PATIENT_COLS).eq("id", r.prescription.patient_id).maybeSingle());
         return {
           ...r.prescription,

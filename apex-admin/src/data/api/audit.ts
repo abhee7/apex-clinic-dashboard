@@ -34,7 +34,7 @@ export const AUDITED_TABLES = [
   "clinic_settings",
 ] as const;
 
-export const AUDIT_ACTIONS = ["INSERT", "UPDATE", "DELETE", "ACCESS", "MERGE", "PURGE"] as const;
+export const AUDIT_ACTIONS = ["INSERT", "UPDATE", "DELETE", "ACCESS", "MERGE", "PURGE", "ERASE", "EXPORT"] as const;
 
 export interface AuditFilters {
   table: string | "all";

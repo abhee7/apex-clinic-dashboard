@@ -139,10 +139,9 @@ async function loadIdleMinutes(): Promise<number> {
 /** clinic_settings.require_mfa (defaults to required when the row can't be read at aal1). */
 async function loadRequireMfa(): Promise<boolean> {
   if (!supabase) return true;
-  const { data, error } = await supabase.from("clinic_settings").select("*").limit(1).maybeSingle();
+  const { data, error } = await supabase.from("clinic_settings").select("require_mfa").limit(1).maybeSingle();
   if (error || !data) return true;
-  const v = (data as Record<string, unknown>).require_mfa;
-  return v !== false;
+  return data.require_mfa !== false;
 }
 
 /** Public URL of this app, used in invite/recovery emails (works on GitHub Pages sub-paths). */

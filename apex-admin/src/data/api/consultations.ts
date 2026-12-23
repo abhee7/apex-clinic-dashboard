@@ -1,9 +1,9 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { db } from "@/lib/supabase";
 import { fetchPage, must, istDayRange } from "@/data/api/common";
-import { openConsultation } from "@/data/api/security";
+import { INDEX_MAX_LIMIT, listConsultationIndex, listPrescriptionIndex, openConsultation } from "@/data/api/security";
 import { useAuth } from "@/auth";
-import type { AppointmentStatus, AppointmentType, ConcernArea, ConsultationRow, ConsultationStatus, PatientRow, PrescriptionStatus } from "@/data/db";
+import type { AppointmentStatus, AppointmentType, ConcernArea, ConsultationIndexRow, ConsultationRow, ConsultationStatus, PatientRow, PrescriptionStatus } from "@/data/db";
 import { clinicToday, safeSearchTerm } from "@/features/patients/format";
 
 /*
@@ -129,11 +129,53 @@ export interface ConsultationListRow {
   patients: ConsultPatient;
 }
 
+/** Index row → list row shape (metadata only: no clinical text for owner/admin). */
+function indexToListRow(r: ConsultationIndexRow): ConsultationListRow {
+  return {
+    id: r.id,
+    status: r.status,
+    consulted_at: r.consulted_at,
+    updated_at: r.finalised_at ?? r.consulted_at,
+    finalised_at: r.finalised_at,
+    chief_complaint: null,
+    diagnosis: null,
+    dermatologist_id: r.dermatologist_id,
+    appointment_id: r.appointment_id,
+    patients: { id: r.patient_id, full_name: r.patient_name, patient_no: r.patient_no, gender: null, date_of_birth: null, age_years: null, phone_e164: "", status: "active" },
+  };
+}
+
+/** Patients matching a search term (owner/admin index lists filter by patient), at most 10. */
+export async function patientIdsForSearch(term: string): Promise<string[]> {
+  const res = await db().from("patients").select("id").or(`full_name.ilike.%${term}%,patient_no.ilike.%${term}%`).neq("status", "merged").limit(10);
+  return (must(res) ?? []).map((p) => p.id);
+}
+
+/**
+ * Owner/admin: list_consultation_index (metadata only). A search term is resolved to at most 10
+ * matching patients whose rows are merged and paged here; otherwise the server pages.
+ */
+async function consultationIndexPage(f: { status: ConsultationStatus | "all"; from: string; to: string; q: string; patientId: string | null; page: number; pageSize: number }) {
+  const base = { p_status: f.status === "all" ? null : f.status, p_from: f.from || null, p_to: f.to || null };
+  const term = safeSearchTerm(f.q);
+  if (term && !f.patientId) {
+    const ids = await patientIdsForSearch(term);
+    const all = (await Promise.all(ids.map((id) => listConsultationIndex({ ...base, p_patient_id: id, p_limit: INDEX_MAX_LIMIT, p_offset: 0 })))).flatMap((r) => r.rows);
+    all.sort((a, b) => b.consulted_at.localeCompare(a.consulted_at));
+    const start = (f.page - 1) * f.pageSize;
+    return { rows: all.slice(start, start + f.pageSize).map(indexToListRow), total: all.length };
+  }
+  const r = await listConsultationIndex({ ...base, p_patient_id: f.patientId, p_limit: f.pageSize, p_offset: (f.page - 1) * f.pageSize });
+  return { rows: r.rows.map(indexToListRow), total: r.total };
+}
+
 export function useConsultationList(f: ConsultationListFilters, meId: string | undefined) {
+  const viaIndex = useAuditedClinicalReader();
   return useQuery({
-    queryKey: ["consultations", "list", f, meId],
+    queryKey: ["consultations", "list", f, meId, viaIndex],
     placeholderData: keepPreviousData,
     queryFn: async () => {
+      if (viaIndex) return consultationIndexPage(f);
       let q = db()
         .from("consultations")
         .select(`id, status, consulted_at, updated_at, finalised_at, chief_complaint, diagnosis, dermatologist_id, appointment_id, patients!inner(${PATIENT_COLS})`, { count: "exact" });
@@ -192,7 +234,7 @@ export function useConsultation(id: string | null | undefined) {
     refetchOnWindowFocus: false,
     queryFn: async () => {
       if (viaRpc) {
-        const r = await openConsultation<ConsultationRow>(id!, "open");
+        const r = await openConsultation(id!, "open");
         const c = r.consultation;
         qc.setQueryData(["consultations", "addenda", id], r.addenda ?? []);
         const [patient, appointment] = await Promise.all([
@@ -319,10 +361,36 @@ export type PreviousConsultation = Pick<
 >;
 
 export function usePreviousConsultations(patientId: string | undefined, excludeId: string | undefined) {
+  const viaIndex = useAuditedClinicalReader();
   return useQuery({
-    queryKey: ["consultations", "previous", patientId, excludeId],
+    queryKey: ["consultations", "previous", patientId, excludeId, viaIndex],
     enabled: !!patientId,
     queryFn: async () => {
+      if (viaIndex) {
+        // owner/admin: dates and status only; each record opens through open_consultation
+        const r = await listConsultationIndex({ p_patient_id: patientId!, p_limit: 30, p_offset: 0 });
+        return r.rows
+          .filter((x) => x.id !== excludeId)
+          .map(
+            (x): PreviousConsultation => ({
+              id: x.id,
+              status: x.status,
+              consulted_at: x.consulted_at,
+              finalised_at: x.finalised_at,
+              dermatologist_id: x.dermatologist_id,
+              chief_complaint: null,
+              duration_of_concern: null,
+              concern_area: null,
+              medical_history: null,
+              allergies: null,
+              examination: null,
+              diagnosis: null,
+              treatment_plan: null,
+              follow_up_advice: null,
+              follow_up_date: null,
+            }),
+          );
+      }
       let q = db()
         .from("consultations")
         .select(
@@ -370,12 +438,17 @@ export interface ConsultationRx {
   created_at: string;
 }
 
-export function useConsultationPrescriptions(consultationId: string | undefined) {
+export function useConsultationPrescriptions(consultationId: string | undefined, patientId?: string) {
+  const viaIndex = useAuditedClinicalReader();
   return useQuery({
-    queryKey: ["prescriptions", "by-consultation", consultationId],
-    enabled: !!consultationId,
+    queryKey: ["prescriptions", "by-consultation", consultationId, viaIndex],
+    enabled: !!consultationId && (!viaIndex || !!patientId),
     queryFn: async () =>
-      must(await db().from("prescriptions").select("id, rx_no, status, created_at").eq("consultation_id", consultationId!).order("created_at", { ascending: false })) as ConsultationRx[],
+      viaIndex
+        ? (await listPrescriptionIndex({ p_patient_id: patientId!, p_limit: INDEX_MAX_LIMIT, p_offset: 0 })).rows
+            .filter((r) => r.consultation_id === consultationId)
+            .map((r): ConsultationRx => ({ id: r.id, rx_no: r.rx_no, status: r.status, created_at: r.created_at }))
+        : must(await db().from("prescriptions").select("id, rx_no, status, created_at").eq("consultation_id", consultationId!).order("created_at", { ascending: false })) as ConsultationRx[],
   });
 }
 

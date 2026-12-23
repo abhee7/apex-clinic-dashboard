@@ -2,7 +2,7 @@ import { useQuery, useMutation, useQueryClient, keepPreviousData } from "@tansta
 import { db } from "@/lib/supabase";
 import { useAuth } from "@/auth";
 import { fetchPage, must, toE164 } from "@/data/api/common";
-import { deletePatientDocument, documentUrl } from "@/data/api/security";
+import { deletePatientDocument, documentUrl, listConsultationIndex, listPrescriptionIndex } from "@/data/api/security";
 import {
   PATIENT_DOCUMENTS_BUCKET,
   PATIENT_DOCUMENT_MAX_BYTES,
@@ -356,12 +356,32 @@ export interface PatientConsultation {
   finalised_at: string | null;
 }
 
+/** Owner/admin have no direct reads on clinical tables: their tabs use the metadata-only indexes. */
+function useClinicalIndexReader() {
+  const { role } = useAuth();
+  return role === "owner" || role === "admin";
+}
+
 export function usePatientConsultations(patientId: string | null | undefined, enabled = true) {
+  const viaIndex = useClinicalIndexReader();
   return useQuery({
-    queryKey: ["patients", "consultations", patientId],
+    queryKey: ["patients", "consultations", patientId, viaIndex],
     enabled: !!patientId && enabled,
     queryFn: async () =>
-      must(
+      viaIndex
+        ? (await listConsultationIndex({ p_patient_id: patientId!, p_limit: 100, p_offset: 0 })).rows.map(
+            (r): PatientConsultation => ({
+              id: r.id,
+              status: r.status,
+              consulted_at: r.consulted_at,
+              chief_complaint: null,
+              diagnosis: null,
+              follow_up_date: null,
+              dermatologist_id: r.dermatologist_id,
+              finalised_at: r.finalised_at,
+            }),
+          )
+        : must(
         await db()
           .from("consultations")
           .select("id, status, consulted_at, chief_complaint, diagnosis, follow_up_date, dermatologist_id, finalised_at")
@@ -384,11 +404,25 @@ export interface PatientPrescription {
 }
 
 export function usePatientPrescriptions(patientId: string | null | undefined, enabled = true) {
+  const viaIndex = useClinicalIndexReader();
   return useQuery({
-    queryKey: ["patients", "prescriptions", patientId],
+    queryKey: ["patients", "prescriptions", patientId, viaIndex],
     enabled: !!patientId && enabled,
     queryFn: async () =>
-      must(
+      viaIndex
+        ? (await listPrescriptionIndex({ p_patient_id: patientId!, p_limit: 100, p_offset: 0 })).rows.map(
+            (r): PatientPrescription => ({
+              id: r.id,
+              rx_no: r.rx_no,
+              status: r.status,
+              diagnosis: null,
+              follow_up_date: null,
+              dermatologist_id: r.dermatologist_id,
+              finalised_at: r.finalised_at,
+              created_at: r.created_at,
+            }),
+          )
+        : must(
         await db()
           .from("prescriptions")
           .select("id, rx_no, status, diagnosis, follow_up_date, dermatologist_id, finalised_at, created_at")
@@ -464,8 +498,7 @@ export function usePatientPackages(patientId: string | null | undefined) {
 
 /* ---------------------------------------------------------------- documents */
 
-/** Soft-delete columns (security review M8) may not be in the generated types yet. */
-export type PatientDocument = Tables<"patient_documents"> & { deleted_at?: string | null; deleted_by?: string | null };
+export type PatientDocument = Tables<"patient_documents">;
 
 /**
  * Documents of a patient. Soft-deleted documents are hidden by RLS from everyone but owner/admin;
@@ -476,8 +509,9 @@ export function usePatientDocuments(patientId: string | null | undefined, includ
     queryKey: ["patients", "documents", patientId, includeDeleted],
     enabled: !!patientId,
     queryFn: async () => {
-      const rows = (must(await db().from("patient_documents").select("*").eq("patient_id", patientId!).order("uploaded_at", { ascending: false })) ?? []) as PatientDocument[];
-      return includeDeleted ? rows : rows.filter((d) => !d.deleted_at);
+      let q = db().from("patient_documents").select("*").eq("patient_id", patientId!);
+      if (!includeDeleted) q = q.is("deleted_at", null);
+      return (must(await q.order("uploaded_at", { ascending: false })) ?? []) as PatientDocument[];
     },
   });
 }
@@ -578,7 +612,7 @@ export function useUploadDocument() {
  * The function checks access under RLS and writes the access log server-side.
  */
 export function documentSignedUrl(doc: PatientDocument, download: boolean) {
-  return documentUrl(doc.id, download);
+  return documentUrl(doc.id, download ? "download" : "view");
 }
 
 /** Soft delete (delete_patient_document): hidden from everyone except owner/admin; the file is kept. */

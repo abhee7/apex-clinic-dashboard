@@ -4,7 +4,6 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { Building2, Clock, FileText, Globe2, IndianRupee, Mail, MapPin, Phone, Receipt, ShieldCheck, Timer } from "lucide-react";
 import { useUpdateClinicSettings, type ClinicSettingsRow } from "@/data/api/settings";
-import type { TablesUpdate } from "@/data/db";
 import { useAuth } from "@/auth";
 import { errorMessage } from "@/lib/supabase";
 import { formatINR } from "@/lib/utils";
@@ -87,10 +86,10 @@ function MfaPolicyCard({ settings }: { settings: ClinicSettingsRow }) {
   const toast = useToast();
   const update = useUpdateClinicSettings();
   const [confirmOff, setConfirmOff] = useState(false);
-  const required = (settings as ClinicSettingsRow & { require_mfa?: boolean }).require_mfa !== false;
+  const required = settings.require_mfa !== false;
   if (role !== "owner") return null;
   const apply = (on: boolean) =>
-    update.mutate({ require_mfa: on } as TablesUpdate<"clinic_settings">, {
+    update.mutate({ require_mfa: on }, {
       onSuccess: () =>
         toast({
           title: on ? "Two-step sign-in required" : "Two-step sign-in no longer required",

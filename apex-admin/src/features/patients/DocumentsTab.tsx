@@ -81,11 +81,14 @@ export function DocumentsTab({ patient }: { patient: PatientRow }) {
     const win = download ? null : window.open("", "_blank");
     setOpening(doc.id + (download ? ":d" : ":v"));
     try {
-      const url = await documentSignedUrl(doc, download);
+      const { url, fileName } = await documentSignedUrl(doc, download);
       if (download) {
+        // Cross-origin links may ignore `download`; then the file simply opens in a new tab.
         const a = document.createElement("a");
         a.href = url;
-        a.rel = "noopener";
+        a.download = fileName || doc.file_name;
+        a.target = "_blank";
+        a.rel = "noopener noreferrer";
         document.body.appendChild(a);
         a.click();
         a.remove();

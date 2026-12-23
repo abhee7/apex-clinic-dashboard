@@ -111,7 +111,7 @@ function Workspace({ c, reload }: { c: ConsultationDetail; reload: () => Promise
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [justFinalised, setJustFinalised] = useState(false);
   const previous = usePreviousConsultations(c.patient_id, c.id);
-  const rxs = useConsultationPrescriptions(c.id);
+  const rxs = useConsultationPrescriptions(c.id, c.patient_id);
 
   const save = useCallback(
     async (v: ConsultationValues) => {
