@@ -11,4 +11,6 @@ Thumbs.db
 .env
 .env.*
 !.env.example
+# Public build settings for the hosted admin (Supabase URL + publishable key only; see the file).
+!apex-admin/.env.production
 *.local
