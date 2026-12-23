@@ -1,10 +1,12 @@
 // public-enquiry: the only way the public website writes to the database.
 // POST application/json (no auth; deployed with verify_jwt = false).
 // 200 {enquiry_ref} | 400 {error, fields?} | 403 | 405 | 413 | 415 | 429 {error} | 500 | 503 {error}
-// Never reads or returns stored data. Inserts a lead (source website, status
-// appointment_requested) through public.create_website_enquiry(), which also
-// enforces per-IP (5/hour), per-phone (3/day) and clinic-wide hourly caps on
-// salted hashes. No message is sent automatically to the submitted number.
+// Never reads or returns stored data. Inserts a lead (source website) through
+// public.create_website_enquiry(), which also enforces per-IP (5/hour),
+// per-phone (3/day) and clinic-wide hourly caps on salted hashes, for both kinds:
+//   kind "appointment" (default when absent) -> status appointment_requested;
+//   kind "question" (contact form)            -> status new, no date/time/service.
+// No message is sent automatically to the submitted number.
 //
 // Abuse controls (security review H2):
 //   * Cloudflare Turnstile is REQUIRED. Without TURNSTILE_SECRET the endpoint

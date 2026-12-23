@@ -1,5 +1,5 @@
 /* Shared colour vocabulary, plus the status label/tone maps used by more than one module. */
-import type { AppointmentStatus, InvoiceStatus, PatientPackageStatus } from "@/data/db";
+import type { AppointmentStatus, EnquiryKind, InvoiceStatus, PatientPackageStatus } from "@/data/db";
 
 export type BadgeTone = "neutral" | "teal" | "sage" | "champagne" | "navy" | "rose" | "amber" | "sky" | "violet";
 
@@ -42,6 +42,10 @@ export const INVOICE_STATUS_TONE: Record<InvoiceStatus, BadgeTone> = {
   void: "neutral",
   refunded: "violet",
 };
+
+/** leads.enquiry_kind. Only questions get a badge; appointment requests are the default. */
+export const ENQUIRY_KIND_LABEL: Record<EnquiryKind, string> = { appointment: "Appointment request", question: "Question" };
+export const ENQUIRY_KIND_TONE: Record<EnquiryKind, BadgeTone> = { appointment: "amber", question: "violet" };
 
 export const PACKAGE_STATUS_LABEL: Record<PatientPackageStatus, string> = { active: "Active", completed: "Completed", expired: "Expired", cancelled: "Cancelled" };
 export const PACKAGE_STATUS_TONE: Record<PatientPackageStatus, BadgeTone> = { active: "teal", completed: "sage", expired: "rose", cancelled: "neutral" };

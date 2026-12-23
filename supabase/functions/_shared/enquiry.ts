@@ -70,29 +70,48 @@ const optionalText = (max: number) =>
     .optional()
     .transform((v) => (v === "" ? undefined : v));
 
+/** "appointment" = appointment request (default when absent); "question" = general contact-form question. */
+export const ENQUIRY_KINDS = ["appointment", "question"] as const;
+export type EnquiryKind = (typeof ENQUIRY_KINDS)[number];
+
+/**
+ * Discriminated union on `kind`. Fields shared by both kinds (identity, consent,
+ * honeypot, rendered_at, Turnstile) live in `common`; unknown keys are stripped,
+ * so appointment-only fields sent with a question are ignored.
+ */
 function buildSchema(now: Date) {
   const today = istDate(now);
   const last = addDays(today, 90);
-  return z
+  const common = {
+    full_name: z.string({ required_error: "Name is required" }).trim().min(2, "Enter your full name").max(80, "Name is too long"),
+    phone: z
+      .string({ required_error: "Mobile number is required" })
+      .transform((v, ctx) => {
+        const n = normalizeIndianMobile(v);
+        if (!n) {
+          ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Enter a valid 10-digit Indian mobile number" });
+          return z.NEVER;
+        }
+        return n;
+      }),
+    email: z
+      .string()
+      .trim()
+      .max(254)
+      .optional()
+      .transform((v) => (v === "" ? undefined : v))
+      .refine((v) => v === undefined || /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v), "Enter a valid email address"),
+    consent: z.literal(true, { errorMap: () => ({ message: "Please accept the privacy notice to continue" }) }),
+    heard_via: optionalText(60),
+    page: optionalText(80),
+    website: z.string().optional(),
+    rendered_at: z.number({ required_error: "Please reload the page and try again", invalid_type_error: "Please reload the page and try again" }),
+    turnstile_token: z.string().max(4096).optional(),
+  };
+  const appointment = z
     .object({
-      full_name: z.string({ required_error: "Name is required" }).trim().min(2, "Enter your full name").max(80, "Name is too long"),
-      phone: z
-        .string({ required_error: "Mobile number is required" })
-        .transform((v, ctx) => {
-          const n = normalizeIndianMobile(v);
-          if (!n) {
-            ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Enter a valid 10-digit Indian mobile number" });
-            return z.NEVER;
-          }
-          return n;
-        }),
-      email: z
-        .string()
-        .trim()
-        .max(254)
-        .optional()
-        .transform((v) => (v === "" ? undefined : v))
-        .refine((v) => v === undefined || /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v), "Enter a valid email address"),
+      ...common,
+      kind: z.literal("appointment"),
       age: z.number().int("Age must be a whole number").min(1, "Age must be between 1 and 110").max(110, "Age must be between 1 and 110").optional(),
       date_of_birth: z
         .string()
@@ -110,20 +129,38 @@ function buildSchema(now: Date) {
         .refine((v) => !isRealDate(v) || isoWeekday(v) !== 7, "The clinic is closed on Sundays"),
       preferred_time: z.enum(TIME_WINDOWS, { errorMap: () => ({ message: "Choose a preferred time" }) }),
       message: optionalText(500),
-      consent: z.literal(true, { errorMap: () => ({ message: "Please accept the privacy notice to continue" }) }),
-      heard_via: optionalText(60),
-      page: optionalText(80),
-      website: z.string().optional(),
-      rendered_at: z.number({ required_error: "Please reload the page and try again", invalid_type_error: "Please reload the page and try again" }),
-      turnstile_token: z.string().max(4096).optional(),
     })
     .strip();
+  const question = z
+    .object({
+      ...common,
+      kind: z.literal("question"),
+      message: z
+        .string({ required_error: "Please write your question", invalid_type_error: "Please write your question" })
+        .trim()
+        .min(1, "Please write your question")
+        .max(500, "Keep it under 500 characters"),
+      concern: optionalText(200),
+    })
+    .strip();
+  return z.discriminatedUnion("kind", [appointment, question], {
+    errorMap: (issue, ctx) =>
+      issue.code === z.ZodIssueCode.invalid_union_discriminator ? { message: "Choose appointment or question" } : { message: ctx.defaultError },
+  });
 }
 
-export type EnquiryInput = {
+type CommonInput = {
   full_name: string;
   phone: string;
   email?: string;
+  consent: true;
+  heard_via?: string;
+  page?: string;
+  turnstile_token?: string;
+};
+
+export type AppointmentEnquiryInput = CommonInput & {
+  kind: "appointment";
   age?: number;
   date_of_birth?: string;
   gender?: (typeof GENDERS)[number];
@@ -132,11 +169,15 @@ export type EnquiryInput = {
   preferred_date: string;
   preferred_time: (typeof TIME_WINDOWS)[number];
   message?: string;
-  consent: true;
-  heard_via?: string;
-  page?: string;
-  turnstile_token?: string;
 };
+
+export type QuestionEnquiryInput = CommonInput & {
+  kind: "question";
+  concern?: string;
+  message: string;
+};
+
+export type EnquiryInput = AppointmentEnquiryInput | QuestionEnquiryInput;
 
 export type EnquiryValidation =
   | { ok: true; spam: false; data: EnquiryInput }
@@ -155,7 +196,8 @@ export function validateEnquiry(body: unknown, now: Date = new Date()): EnquiryV
   if (typeof raw.website === "string" && raw.website.trim() !== "") {
     return { ok: true, spam: true };
   }
-  const parsed = buildSchema(now).safeParse(raw);
+  // Missing kind = appointment (the original apex-clinic form sends no kind).
+  const parsed = buildSchema(now).safeParse(raw.kind === undefined ? { ...raw, kind: "appointment" } : raw);
   if (!parsed.success) {
     const fields: Record<string, string> = {};
     for (const issue of parsed.error.issues) {
@@ -175,23 +217,28 @@ export function validateEnquiry(body: unknown, now: Date = new Date()): EnquiryV
   return { ok: true, spam: false, data: data as EnquiryInput };
 }
 
-/** Payload for public.create_website_enquiry (server re-validates). */
+/** Payload for public.create_website_enquiry (server re-validates). Questions carry no service/date/time. */
 export function toDbPayload(d: EnquiryInput): Record<string, unknown> {
-  return {
+  const common: Record<string, unknown> = {
+    kind: d.kind,
     full_name: d.full_name,
     phone: d.phone,
     email: d.email ?? null,
-    age: d.age ?? null,
-    date_of_birth: d.date_of_birth ?? null,
-    gender: d.gender ?? null,
-    concern: d.concern,
-    service: d.service,
-    preferred_date: d.preferred_date,
-    preferred_time: d.preferred_time,
+    concern: d.concern ?? null,
     message: d.message ?? null,
     heard_via: d.heard_via ?? null,
     page: d.page ?? null,
     consent: true,
+  };
+  if (d.kind === "question") return common;
+  return {
+    ...common,
+    age: d.age ?? null,
+    date_of_birth: d.date_of_birth ?? null,
+    gender: d.gender ?? null,
+    service: d.service,
+    preferred_date: d.preferred_date,
+    preferred_time: d.preferred_time,
   };
 }
 
@@ -218,6 +265,8 @@ export function mapDbError(err: { code?: string; hint?: string | null; message?:
     service: "service",
     consent: "consent",
     date_of_birth: "date_of_birth",
+    message: "message",
+    kind: "kind",
   };
   const field = err.hint ? fieldByHint[err.hint] : undefined;
   if (field) {

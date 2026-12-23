@@ -11,7 +11,8 @@
 
 param(
   [string]$ProjectRef = 'mfllydjlthzbdlzdvweh',
-  [string]$AllowedOrigins = 'https://abhee7.github.io,http://localhost:5173'
+  # GitHub Pages (admin + apex-clinic site), the Vercel clinic website, local dev (admin, website).
+  [string]$AllowedOrigins = 'https://abhee7.github.io,https://apex-speciality-clinic.vercel.app,http://localhost:5173,http://localhost:3000'
 )
 
 $ErrorActionPreference = 'Stop'

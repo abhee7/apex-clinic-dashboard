@@ -135,7 +135,109 @@ test('database errors map to HTTP responses', () => {
   assert.equal(r.status, 400);
   assert.deepEqual(r.body.fields, { preferred_date: 'closed' });
   assert.equal(mapDbError({ code: '22023', hint: 'invalid_phone', message: 'x' }).body.fields.phone, 'x');
+  assert.deepEqual(mapDbError({ code: '22023', hint: 'message', message: 'm' }), { status: 400, body: { error: 'Please correct the highlighted fields', fields: { message: 'm' } } });
+  assert.deepEqual(mapDbError({ code: '22023', hint: 'kind', message: 'k' }).body.fields, { kind: 'k' });
   assert.equal(mapDbError({ code: 'XX000', message: 'boom' }).status, 500);
+});
+
+// ---------------------------------------------------------------- kind = question
+function question(over = {}) {
+  return {
+    kind: 'question',
+    full_name: 'Ravi Kulkarni',
+    phone: '+91 98220 11223',
+    email: 'ravi@example.com',
+    message: 'Do you treat hair fall in men? What are your timings on Saturday?',
+    consent: true,
+    page: 'apex-speciality-clinic /contact',
+    website: '',
+    rendered_at: RENDERED,
+    ...over,
+  };
+}
+
+test('kind defaults to appointment; appointment payload carries kind', () => {
+  const r = validateEnquiry(valid(), NOW);
+  assert.equal(r.ok, true);
+  assert.equal(r.data.kind, 'appointment');
+  assert.equal(toDbPayload(r.data).kind, 'appointment');
+  const explicit = validateEnquiry(valid({ kind: 'appointment' }), NOW);
+  assert.equal(explicit.ok, true);
+  assert.equal(explicit.data.kind, 'appointment');
+  // without kind the appointment rules still apply
+  const missing = validateEnquiry(valid({ preferred_date: undefined }), NOW);
+  assert.equal(missing.ok, false);
+  assert.ok(missing.fields.preferred_date);
+});
+
+test('question: valid submission and DB payload', () => {
+  const r = validateEnquiry(question({ concern: '  Hair fall  ' }), NOW);
+  assert.equal(r.ok, true);
+  assert.equal(r.spam, false);
+  assert.equal(r.data.kind, 'question');
+  assert.equal(r.data.phone, '9822011223');
+  assert.equal(r.data.concern, 'Hair fall');
+  assert.equal('website' in r.data, false);
+  assert.equal('rendered_at' in r.data, false);
+  const p = toDbPayload(r.data);
+  assert.deepEqual(p, {
+    kind: 'question',
+    full_name: 'Ravi Kulkarni',
+    phone: '9822011223',
+    email: 'ravi@example.com',
+    concern: 'Hair fall',
+    message: 'Do you treat hair fall in men? What are your timings on Saturday?',
+    heard_via: null,
+    page: 'apex-speciality-clinic /contact',
+    consent: true,
+  });
+  // concern is optional
+  const noConcern = validateEnquiry(question(), NOW);
+  assert.equal(noConcern.ok, true);
+  assert.equal(toDbPayload(noConcern.data).concern, null);
+  assert.equal(validateEnquiry(question({ concern: 'x'.repeat(201) }), NOW).ok, false);
+});
+
+test('question: message is required (trimmed 1-500)', () => {
+  for (const message of [undefined, '', '   ']) {
+    const r = validateEnquiry(question({ message }), NOW);
+    assert.equal(r.ok, false, JSON.stringify(message));
+    assert.deepEqual(Object.keys(r.fields), ['message']);
+  }
+  assert.equal(validateEnquiry(question({ message: 'x'.repeat(501) }), NOW).ok, false);
+  assert.equal(validateEnquiry(question({ message: 'x'.repeat(500) }), NOW).ok, true);
+  assert.equal(validateEnquiry(question({ message: ` ${'x'.repeat(500)} ` }), NOW).ok, true, 'trimmed before the length check');
+});
+
+test('question: shared rules still apply (name, phone, email, consent, honeypot, fill time)', () => {
+  const r = validateEnquiry(question({ full_name: 'A', phone: '12345', email: 'nope', consent: false }), NOW);
+  assert.equal(r.ok, false);
+  assert.deepEqual(Object.keys(r.fields).sort(), ['consent', 'email', 'full_name', 'phone']);
+  assert.deepEqual(validateEnquiry(question({ website: 'spam' }), NOW), { ok: true, spam: true });
+  assert.equal(validateEnquiry(question({ rendered_at: NOW.getTime() - 1000 }), NOW).ok, false);
+  assert.match(validateEnquiry(question({ rendered_at: NOW.getTime() - 3 * 3600 * 1000 }), NOW).error, /expired/);
+  assert.equal(validateEnquiry(question({ rendered_at: undefined }), NOW).ok, false);
+  assert.equal(validateEnquiry(question({ turnstile_token: 'x'.repeat(4097) }), NOW).ok, false);
+});
+
+test('question: appointment fields are ignored (no service / date / time stored)', () => {
+  const r = validateEnquiry(
+    question({ service: 'Botox', preferred_date: '2026-12-20', preferred_time: '9 AM', age: 999, gender: 'unknown', date_of_birth: 'x' }),
+    NOW,
+  );
+  assert.equal(r.ok, true, 'invalid appointment-only fields do not matter for a question');
+  for (const k of ['service', 'preferred_date', 'preferred_time', 'age', 'gender', 'date_of_birth']) {
+    assert.equal(k in r.data, false, k);
+    assert.equal(k in toDbPayload(r.data), false, k);
+  }
+});
+
+test('invalid kind is a field error on kind', () => {
+  for (const kind of ['callback', '', 'Question', null, 1]) {
+    const r = validateEnquiry(question({ kind }), NOW);
+    assert.equal(r.ok, false, JSON.stringify(kind));
+    assert.ok(r.fields.kind, JSON.stringify(kind));
+  }
 });
 
 test('CORS allow-list is exact and preflight headers are complete', () => {

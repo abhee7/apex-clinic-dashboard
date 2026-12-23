@@ -11,7 +11,7 @@ import { canOpen } from "@/lib/permissions";
  */
 
 export interface ShellCounts {
-  pendingRequests: number; // website/phone appointment requests awaiting review
+  pendingRequests: number; // website/phone appointment requests awaiting review (not questions)
   newLeads: number;
   followUpsDue: number; // leads with follow_up_date <= today and still open
   todayAppointments: number;
@@ -39,7 +39,9 @@ export function useShellCounts() {
       const dayStart = new Date(`${today}T00:00:00+05:30`).toISOString();
       const dayEnd = new Date(`${today}T23:59:59.999+05:30`).toISOString();
       const [pendingRequests, newLeads, followUpsDue, todayAppointments, outstandingInvoices, lowStock] = await Promise.all([
-        canOpen(role, "appointments") ? count(s.from("leads").select("id", { count: "exact", head: true }).eq("status", "appointment_requested")) : 0,
+        canOpen(role, "appointments")
+          ? count(s.from("leads").select("id", { count: "exact", head: true }).eq("status", "appointment_requested").eq("enquiry_kind", "appointment"))
+          : 0,
         canOpen(role, "leads") ? count(s.from("leads").select("id", { count: "exact", head: true }).eq("status", "new")) : 0,
         canOpen(role, "leads")
           ? count(s.from("leads").select("id", { count: "exact", head: true }).in("status", [...OPEN_LEAD_STATUSES]).lte("follow_up_date", today))
@@ -96,7 +98,7 @@ export function useGlobalSearch(query: string) {
         canOpen(role, "leads")
           ? s
               .from("leads")
-              .select("id, lead_no, full_name, phone_e164, status")
+              .select("id, lead_no, full_name, phone_e164, status, enquiry_kind")
               .or(`full_name.ilike.${like},lead_no.ilike.${like},enquiry_ref.ilike.${like}${phoneFilter}`)
               .order("created_at", { ascending: false })
               .limit(5)
@@ -116,7 +118,7 @@ export function useGlobalSearch(query: string) {
           kind: "lead" as const,
           id: l.id,
           title: l.full_name,
-          subtitle: [l.lead_no, l.phone_e164, l.status.replace(/_/g, " ")].filter(Boolean).join(" · "),
+          subtitle: [l.lead_no, l.phone_e164, l.enquiry_kind === "question" ? "question" : null, l.status.replace(/_/g, " ")].filter(Boolean).join(" · "),
           to: `/leads?id=${l.id}`,
         })),
       ];

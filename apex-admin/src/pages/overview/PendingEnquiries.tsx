@@ -5,6 +5,7 @@ import { Avatar, Badge, Button, Card, CardHeader, EmptyState, SkeletonCard } fro
 import { useAuth } from "@/auth";
 import { can, canOpen } from "@/lib/permissions";
 import { cn, formatDateShort, formatNumber, formatPhone, timeAgo } from "@/lib/utils";
+import { ENQUIRY_KIND_LABEL, ENQUIRY_KIND_TONE } from "@/lib/status";
 import type { PendingEnquiries as Data } from "@/data/api/reports";
 import { LEAD_SOURCE, LEAD_STATUS } from "@/components/charts/labels";
 import { ChartError } from "@/components/charts/chartKit";
@@ -125,6 +126,11 @@ export function PendingEnquiries({
                       <Badge tone={src.tone} size="sm" className="hidden sm:inline-flex">
                         {src.label}
                       </Badge>
+                      {l.enquiry_kind === "question" && (
+                        <Badge tone={ENQUIRY_KIND_TONE.question} size="sm">
+                          {ENQUIRY_KIND_LABEL.question}
+                        </Badge>
+                      )}
                     </span>
                     <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[12px] text-ink-500">
                       <Phone size={11.5} className="shrink-0 text-ink-400" />

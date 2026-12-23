@@ -35,9 +35,9 @@ import { formatDate, formatPhone, formatWeekday, timeAgo } from "@/lib/utils";
 import { mailtoHref, telHref } from "@/lib/contact";
 import { AppointmentStatusBadge } from "@/features/appointments/bits";
 import { APPOINTMENT_TYPE_LABEL, doctorName, formatApptTime, istDate } from "@/features/appointments/schedule";
-import { ActionLink, FollowUpChip, LeadSourceBadge, LeadStatusBadge, statusEntries, type LeadActions } from "./LeadBits";
+import { ActionLink, EnquiryKindBadge, FollowUpChip, LeadSourceBadge, LeadStatusBadge, statusEntries, type LeadActions } from "./LeadBits";
 import { LeadActivity } from "./LeadActivity";
-import { GENDER_LABEL, SOURCE_LABEL, leadAgeText, leadWhatsappHref, serviceName, staffName } from "./leadUtils";
+import { GENDER_LABEL, SOURCE_LABEL, isPendingRequest, isQuestion, leadAgeText, leadWhatsappHref, serviceName, staffName } from "./leadUtils";
 
 function Section({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
   return (
@@ -199,6 +199,7 @@ function PanelHeader({ lead, actions }: { lead: LeadRow; actions: LeadActions })
           ) : (
             <LeadStatusBadge status={lead.status} />
           )}
+          <EnquiryKindBadge lead={lead} size="md" />
           <LeadSourceBadge source={lead.source} size="md" />
           {lead.patient_id && (
             <button type="button" onClick={() => actions.viewPatient(lead.patient_id as string)}>
@@ -243,15 +244,21 @@ function PanelBody({
       { onSuccess: () => toast({ title: done, description: lead.full_name }), onError: (e) => toast({ tone: "error", title: errorMessage(e) }) },
     );
 
+  const question = isQuestion(lead);
   const details = [
     { label: "Phone", icon: Phone, value: <span className="tabular">{formatPhone(lead.phone_e164)}</span> },
     { label: "Email", icon: Mail, value: lead.email ? <span title={lead.email}>{lead.email}</span> : undefined },
     { label: "Age", icon: UserRound, value: leadAgeText(lead) ?? undefined },
     { label: "Gender", icon: Users, value: lead.gender ? GENDER_LABEL[lead.gender] : undefined },
-    { label: "Service", icon: Stethoscope, value: serviceName(services, lead.service_id) ?? undefined },
-    { label: "Concern", icon: Stethoscope, value: lead.concern ? <span title={lead.concern}>{lead.concern}</span> : undefined },
-    { label: "Preferred date", icon: CalendarDays, value: lead.preferred_date ? formatWeekday(lead.preferred_date) : undefined },
-    { label: "Preferred time", icon: Clock, value: lead.preferred_time_window ?? undefined },
+    // questions have no requested service or slot
+    ...(question
+      ? [{ label: "Subject", icon: Stethoscope, value: lead.concern ? <span title={lead.concern}>{lead.concern}</span> : undefined }]
+      : [
+          { label: "Service", icon: Stethoscope, value: serviceName(services, lead.service_id) ?? undefined },
+          { label: "Concern", icon: Stethoscope, value: lead.concern ? <span title={lead.concern}>{lead.concern}</span> : undefined },
+          { label: "Preferred date", icon: CalendarDays, value: lead.preferred_date ? formatWeekday(lead.preferred_date) : undefined },
+          { label: "Preferred time", icon: Clock, value: lead.preferred_time_window ?? undefined },
+        ]),
     { label: "Source", icon: Radio, value: SOURCE_LABEL[lead.source] + (lead.heard_via ? ` · heard via ${lead.heard_via}` : "") },
     { label: "Enquiry reference", icon: Hash, value: <span className="font-mono text-[12.5px]">{lead.enquiry_ref}</span> },
     ...(lead.source_page ? [{ label: "Website page", icon: Globe, value: lead.source_page }] : []),
@@ -274,7 +281,7 @@ function PanelBody({
         </ActionLink>
         {actions.canWrite && lead.status !== "converted" && lead.status !== "lost" && (
           <Button variant="secondary" size="sm" icon={CalendarPlus} onClick={() => actions.schedule(lead)}>
-            {lead.status === "appointment_requested" ? "Review request" : "Schedule"}
+            {isPendingRequest(lead) ? "Review request" : "Schedule"}
           </Button>
         )}
         <div className="sm:ml-auto">
@@ -346,7 +353,7 @@ function PanelBody({
       </Section>
 
       {lead.message && (
-        <Section title={lead.source === "website" ? "Message from the enquiry" : "Message"}>
+        <Section title={question ? "Question" : lead.source === "website" ? "Message from the enquiry" : "Message"}>
           <figure className="relative rounded-xl bg-champagne-50/60 py-3.5 pl-11 pr-4 ring-1 ring-inset ring-champagne-500/15">
             <Quote size={15} className="absolute left-4 top-4 text-champagne-500" aria-hidden />
             <blockquote className="whitespace-pre-line text-[13.5px] leading-relaxed text-ink-800">{lead.message}</blockquote>

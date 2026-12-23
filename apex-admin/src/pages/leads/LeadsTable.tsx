@@ -6,8 +6,8 @@ import { Avatar, Card, FloatingMenu, Pagination, Table, Td, Th, Tr } from "@/com
 import { formatDate, formatDateShort, formatPhone, timeAgo } from "@/lib/utils";
 import { telHref } from "@/lib/contact";
 import { istDate } from "@/features/appointments/schedule";
-import { FollowUpChip, IconLink, LeadSourceBadge, LeadStatusBadge, leadMenuEntries, type LeadActions } from "./LeadBits";
-import { leadTopic, leadWhatsappHref, serviceName, staffName } from "./leadUtils";
+import { EnquiryKindBadge, FollowUpChip, IconLink, LeadSourceBadge, LeadStatusBadge, leadMenuEntries, type LeadActions } from "./LeadBits";
+import { isQuestion, leadTopic, leadWhatsappHref, serviceName, staffName } from "./leadUtils";
 
 interface ListProps {
   rows: LeadRow[];
@@ -60,12 +60,24 @@ export function LeadsTable({ rows, total, page, pageSize, onPage, actions, clini
                   <p className="max-w-[200px] truncate text-[12px] text-ink-400">{l.email ?? "No email"}</p>
                 </Td>
                 <Td>
-                  <p className="line-clamp-1 max-w-[220px] text-ink-700">{svc ?? leadTopic(l)}</p>
-                  {(l.concern && svc) || l.preferred_date ? (
-                    <p className="max-w-[220px] truncate text-[12px] text-ink-400">
-                      {l.preferred_date ? `Prefers ${formatDateShort(l.preferred_date)}${l.preferred_time_window ? `, ${l.preferred_time_window}` : ""}` : l.concern}
-                    </p>
-                  ) : null}
+                  {isQuestion(l) ? (
+                    <>
+                      <p className="flex max-w-[240px] items-center gap-1.5">
+                        <EnquiryKindBadge lead={l} />
+                        <span className="truncate text-ink-700">{leadTopic(l)}</span>
+                      </p>
+                      {l.concern && l.message ? <p className="max-w-[240px] truncate text-[12px] text-ink-400">{l.message}</p> : null}
+                    </>
+                  ) : (
+                    <>
+                      <p className="line-clamp-1 max-w-[220px] text-ink-700">{svc ?? leadTopic(l)}</p>
+                      {(l.concern && svc) || l.preferred_date ? (
+                        <p className="max-w-[220px] truncate text-[12px] text-ink-400">
+                          {l.preferred_date ? `Prefers ${formatDateShort(l.preferred_date)}${l.preferred_time_window ? `, ${l.preferred_time_window}` : ""}` : l.concern}
+                        </p>
+                      ) : null}
+                    </>
+                  )}
                 </Td>
                 <Td>
                   <LeadSourceBadge source={l.source} />
@@ -135,8 +147,9 @@ export function LeadsCardList({ rows, total, page, pageSize, onPage, actions, cl
                   </div>
                   <LeadStatusBadge status={l.status} size="sm" />
                 </div>
-                <p className="mt-2 truncate text-[13px] text-ink-700">{serviceName(services, l.service_id) ?? leadTopic(l)}</p>
+                <p className="mt-2 truncate text-[13px] text-ink-700">{(!isQuestion(l) && serviceName(services, l.service_id)) || leadTopic(l)}</p>
                 <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                  <EnquiryKindBadge lead={l} />
                   <LeadSourceBadge source={l.source} />
                   <FollowUpChip lead={l} today={today} />
                   <span className="text-[12px] text-ink-400">{timeAgo(l.created_at)}</span>

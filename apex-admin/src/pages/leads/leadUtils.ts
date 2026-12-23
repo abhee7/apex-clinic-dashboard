@@ -8,6 +8,7 @@ import type { StatusTone } from "@/features/appointments/schedule";
 import { istDate, istToday } from "@/features/appointments/schedule";
 import { downloadCSV, firstName, formatDate } from "@/lib/utils";
 import { whatsappHref } from "@/lib/contact";
+import { ENQUIRY_KIND_LABEL } from "@/lib/status";
 
 export type ViewMode = "table" | "board";
 
@@ -102,6 +103,19 @@ export function prettyActivity(body: string): string {
 
 export const isOpenLead = (l: Pick<LeadRow, "status">) => OPEN_LEAD_STATUSES.includes(l.status);
 
+/** A general question from a website contact form (no service, preferred date or time). */
+export const isQuestion = (l: Pick<LeadRow, "enquiry_kind">) => l.enquiry_kind === "question";
+
+/**
+ * Whether the lead may be moved to `status` by hand. Questions are booked directly
+ * (Schedule) and never wait in the appointment-request queue, so they don't take
+ * the "Appt. requested" status.
+ */
+export const statusAllowedFor = (l: Pick<LeadRow, "enquiry_kind">, status: LeadStatus) => !(isQuestion(l) && status === "appointment_requested");
+
+/** Pending appointment request reviewed in Appointments → Requests (not a question). */
+export const isPendingRequest = (l: Pick<LeadRow, "status" | "enquiry_kind">) => l.status === "appointment_requested" && !isQuestion(l);
+
 /** "overdue" | "today" | "upcoming" | null for the lead's follow-up date. */
 export function followUpState(l: Pick<LeadRow, "status" | "follow_up_date">, today = istToday()): "overdue" | "today" | "upcoming" | null {
   if (!l.follow_up_date || !isOpenLead(l)) return null;
@@ -132,17 +146,20 @@ export function staffName(staff: readonly StaffDirRow[] | undefined, id: string 
   return staff?.find((s) => s.id === id)?.full_name ?? null;
 }
 
-/** What the lead is about: concern, else service name. */
-export function leadTopic(l: Pick<LeadRow, "concern" | "service_id">, services?: readonly ServiceRow[]): string {
+/** What the lead is about: concern, else service name (questions: else the question itself). */
+export function leadTopic(l: Pick<LeadRow, "concern" | "service_id" | "enquiry_kind" | "message">, services?: readonly ServiceRow[]): string {
+  if (isQuestion(l)) return l.concern || l.message || "General question";
   return l.concern || serviceName(services, l.service_id) || "General enquiry";
 }
 
-/** WhatsApp link with a friendly first reply to the enquiry. */
-export function leadWhatsappHref(l: Pick<LeadRow, "full_name" | "phone_e164" | "concern">, clinicName: string): string {
-  const text =
-    `Hello ${firstName(l.full_name)}, this is ${clinicName}. ` +
-    `Thank you for your enquiry${l.concern ? ` about ${l.concern.toLowerCase()}` : ""}. ` +
-    `We'd be happy to help you book a consultation with our dermatologist. Please let us know a day and time that suits you.`;
+/** WhatsApp link with a friendly first reply to the enquiry (questions: an opener for the answer). */
+export function leadWhatsappHref(l: Pick<LeadRow, "full_name" | "phone_e164" | "concern" | "enquiry_kind">, clinicName: string): string {
+  const about = l.concern ? ` about ${l.concern.toLowerCase()}` : "";
+  const text = isQuestion(l)
+    ? `Hello ${firstName(l.full_name)}, this is ${clinicName}. Thank you for your question${about}. `
+    : `Hello ${firstName(l.full_name)}, this is ${clinicName}. ` +
+      `Thank you for your enquiry${about}. ` +
+      `We'd be happy to help you book a consultation with our dermatologist. Please let us know a day and time that suits you.`;
   return whatsappHref(l.phone_e164, text);
 }
 
@@ -150,6 +167,7 @@ export function exportLeadsCSV(rows: readonly LeadRow[], services: readonly Serv
   const header = [
     "Lead no.",
     "Enquiry ref",
+    "Enquiry type",
     "Name",
     "Phone",
     "Email",
@@ -171,6 +189,7 @@ export function exportLeadsCSV(rows: readonly LeadRow[], services: readonly Serv
   const body = rows.map((l) => [
     l.lead_no,
     l.enquiry_ref,
+    ENQUIRY_KIND_LABEL[l.enquiry_kind] ?? "",
     l.full_name,
     l.phone_e164,
     l.email,

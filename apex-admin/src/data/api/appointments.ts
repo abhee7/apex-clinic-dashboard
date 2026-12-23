@@ -491,10 +491,12 @@ export function useRequestQueue(opts: { search: string; page: number; pageSize: 
     queryKey: ["appointments", "requests", term, opts.page, opts.pageSize],
     placeholderData: keepPreviousData,
     queryFn: async () => {
+      // appointment requests only: website questions are handled in Leads
       let q = db()
         .from("leads")
         .select("*", { count: "exact" })
         .eq("status", "appointment_requested")
+        .eq("enquiry_kind", "appointment")
         .is("archived_at", null);
       if (term) {
         const digits = term.replace(/\D/g, "");
@@ -517,6 +519,7 @@ export function useRequestCount() {
         .from("leads")
         .select("id", { count: "exact", head: true })
         .eq("status", "appointment_requested")
+        .eq("enquiry_kind", "appointment")
         .is("archived_at", null);
       if (error) throw error;
       return count ?? 0;

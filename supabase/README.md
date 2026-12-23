@@ -6,7 +6,7 @@ The approved design is [`docs/production-design.md`](../docs/production-design.m
 
 ```
 supabase/
-  migrations/                 run in filename order (0100 ... 1400)
+  migrations/                 run in filename order (0100 ... 1500)
   seed-config.sql             clinic configuration only (settings, 15 services, 7 message templates)
   functions/
     public-enquiry/           website booking form -> lead (no login)
@@ -57,7 +57,8 @@ Open **SQL Editor > New query**. Paste and **Run** each file from `supabase/migr
 | 12 | `20261217001200_storage.sql` | private `patient-documents` bucket and its policies |
 | 13 | `20261217001300_scheduled_jobs.sql` | reminder and retention jobs (scheduled if pg_cron is enabled) |
 | 14 | `20261217001350_realtime.sql` | adds leads, appointments, lead_activities, invoices, payments, notifications to the `supabase_realtime` publication |
-| 15 | `20261217001400_privileges.sql` | function execute privileges (**must be last**) |
+| 15 | `20261217001400_privileges.sql` | function execute privileges (must come after every migration that creates functions) |
+| 16 | `20261217001500_enquiry_kind.sql` | `leads.enquiry_kind` (`appointment` / `question`) and the new `create_website_enquiry` (only replaces an existing function; restates its grants) |
 
 > Before step 13, enable **pg_cron** under **Database > Extensions**, so the jobs are scheduled automatically. If you forgot, see section 9.
 
@@ -190,8 +191,9 @@ Set them under **Edge Functions > Secrets**, or with `supabase secrets set NAME=
 
 `POST https://<ref>.supabase.co/functions/v1/public-enquiry`, `Content-Type: application/json`, no auth header.
 
-Body fields:
+Body fields (`kind` = `"appointment"` (default when missing, as sent by the existing apex-clinic form) or `"question"` (general contact-form question)):
 
+- `kind?`: `appointment` | `question`; anything else is a `400` on `fields.kind`
 - `full_name` (2–80 characters)
 - `phone` (10 digits matching `^[6-9]\d{9}$` after stripping spaces and a leading +91, 91 or 0)
 - `email?`
@@ -206,6 +208,8 @@ Body fields:
 - `rendered_at`: milliseconds since epoch. The request is rejected if submitted less than 3 s after render or more than 2 h after.
 - `turnstile_token` (required in production)
 
+The list above is for `kind = "appointment"`. For `kind = "question"` the shared fields (`full_name`, `phone`, `email?`, `consent`, `page?`, `heard_via?`, `website`, `rendered_at`, `turnstile_token`) are the same, `message` (1–500 after trimming) is **required**, `concern?` (≤200) is an optional subject, and `service`, `preferred_date`, `preferred_time`, `age`, `date_of_birth`, `gender` are ignored. Rate limits are shared by both kinds.
+
 Responses:
 
 - `200 {enquiry_ref}`
@@ -215,7 +219,7 @@ Responses:
 - `429 {error}`: at most 5 per hour per IP, 3 per 24 h per phone, and `clinic_settings.enquiry_hourly_cap` (default 30) website enquiries per hour for the whole clinic
 - `503 {error}`: Turnstile not configured
 
-If the honeypot is filled, the function answers `200` with a random reference and stores nothing. The function never returns stored data. Requests are always created as `status = appointment_requested` and are **never auto-confirmed**.
+If the honeypot is filled, the function answers `200` with a random reference and stores nothing. The function never returns stored data. Appointment requests are created as `status = appointment_requested`, `enquiry_kind = appointment` and are **never auto-confirmed**. Questions are created as `status = new`, `enquiry_kind = question`, with no service, preferred date or time; they appear in Leads (with a "Question" badge), never in the appointment-request queue (a check constraint keeps questions out of `appointment_requested`), and staff book them directly.
 
 **Nothing is sent to the submitted number automatically.** The number is unverified, so after reviewing the request, staff send the `request_received` acknowledgement from the requests queue with `queue_notification(..., p_lead_id)`. The optional dispatcher never sends `request_received`.
 

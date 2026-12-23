@@ -102,7 +102,9 @@ docs/                       this design, setup guide, operations runbook
 **Public endpoint** (`public-enquiry` Edge Function, service role, inserts only):
 - validates with the same zod schema as the site (phone `/^[6-9]\d{9}$/`, date not past or Sunday, consent required);
 - spam protection: honeypot field, minimum fill time, per-IP and per-phone rate limits (table `enquiry_rate_limits`), and optional Cloudflare Turnstile (*awaiting configuration* until a key is set);
-- inserts a lead with `source=website` and `status=appointment_requested` and returns only `{enquiry_ref}`;
+- inserts a lead with `source=website` and returns only `{enquiry_ref}`; the body's `kind` sets `leads.enquiry_kind` (migration 1500):
+  - `appointment` (default when `kind` is missing): `status=appointment_requested`, reviewed in the requests queue;
+  - `question` (general contact-form question): `message` required, no service / preferred date / time, `status=new`; shown in Leads with a "Question" badge and handled like any lead (contact, log activity, book directly, convert, mark lost), never in the requests queue;
 - CORS limited to the site's origins; never returns stored data.
 
 ### 5.3 Appointments

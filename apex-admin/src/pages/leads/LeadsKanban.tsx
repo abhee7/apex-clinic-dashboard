@@ -4,8 +4,8 @@ import type { LeadRow, LeadStatus } from "@/data/db";
 import type { ServiceRow } from "@/data/api/appointments";
 import { Avatar, FloatingMenu } from "@/components/ui";
 import { cn, formatDateShort, timeAgo } from "@/lib/utils";
-import { FollowUpChip, LeadSourceBadge, leadMenuEntries, type LeadActions } from "./LeadBits";
-import { LEAD_STATUS_LABEL, LEAD_STATUS_TONE, TONE_DOT, GENDER_SHORT, leadAgeText, leadTopic, serviceName } from "./leadUtils";
+import { EnquiryKindBadge, FollowUpChip, LeadSourceBadge, leadMenuEntries, type LeadActions } from "./LeadBits";
+import { LEAD_STATUS_LABEL, LEAD_STATUS_TONE, TONE_DOT, GENDER_SHORT, isQuestion, leadAgeText, leadTopic, serviceName, statusAllowedFor } from "./leadUtils";
 
 const COLUMN_LIMIT = 25;
 const DRAG_TYPE = "application/x-apex-lead";
@@ -58,7 +58,8 @@ export function LeadsKanban({
     <div className="scroll-thin -mx-4 flex snap-x snap-mandatory gap-3.5 overflow-x-auto px-4 pb-4 sm:mx-0 sm:snap-none sm:px-0">
       {columns.map((status) => {
         const items = grouped.get(status) ?? [];
-        const allowed = actions.canWrite && dragging !== undefined && dragging.status !== status && dragging.status !== "converted";
+        const allowed =
+          actions.canWrite && dragging !== undefined && dragging.status !== status && dragging.status !== "converted" && statusAllowedFor(dragging, status);
         const isTarget = over === status && allowed;
         const visible = expanded[status] ? items : items.slice(0, COLUMN_LIMIT);
         return (
@@ -160,7 +161,7 @@ function KanbanCard({
 }) {
   const meta = [leadAgeText(l), l.gender ? GENDER_SHORT[l.gender] : undefined].filter(Boolean).join(" · ");
   const draggable = actions.canWrite && l.status !== "converted";
-  const topic = serviceName(services, l.service_id) ?? leadTopic(l);
+  const topic = (!isQuestion(l) && serviceName(services, l.service_id)) || leadTopic(l);
   return (
     <div className="animate-fade-up" style={{ animationDelay: `${Math.min(index, 10) * 20}ms` }}>
       <div
@@ -195,8 +196,9 @@ function KanbanCard({
           </div>
         </div>
         <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+          <EnquiryKindBadge lead={l} />
           <LeadSourceBadge source={l.source} />
-          {l.preferred_date && (
+          {l.preferred_date && !isQuestion(l) && (
             <span className="inline-flex h-5 items-center gap-1 rounded-full bg-muted px-2 text-[11px] font-medium text-ink-600" title="Preferred date">
               <CalendarClock size={11} />
               {formatDateShort(l.preferred_date)}

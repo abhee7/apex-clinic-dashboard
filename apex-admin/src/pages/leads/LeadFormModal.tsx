@@ -10,7 +10,7 @@ import { Button, Field, Input, Modal, Segmented, Select, Textarea } from "@/comp
 import { errorMessage } from "@/lib/supabase";
 import { isValidISODate } from "@/lib/dates";
 import { istToday } from "@/features/appointments/schedule";
-import { LEAD_STATUS_LABEL, LOST_REASONS, SOURCE_LABEL } from "./leadUtils";
+import { LEAD_STATUS_LABEL, LOST_REASONS, SOURCE_LABEL, isQuestion, statusAllowedFor } from "./leadUtils";
 
 const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 /** Statuses staff may set from the form; converted / appointment_scheduled have their own flows. */
@@ -141,6 +141,9 @@ export function LeadFormModal({
   const status = watch("status");
   const flowStatus = lead && (lead.status === "converted" || lead.status === "appointment_scheduled");
   const sourceLocked = lead?.source === "website";
+  // general questions have no preferred slot and never wait in the request queue
+  const question = !!lead && isQuestion(lead);
+  const formStatuses = lead ? FORM_STATUSES.filter((s) => s === lead.status || statusAllowedFor(lead, s)) : FORM_STATUSES;
   const activeServices = services.filter((s) => s.is_active || s.id === lead?.service_id);
   const activeStaff = staff.filter((s) => s.is_active || s.id === lead?.assigned_to);
 
@@ -281,24 +284,28 @@ export function LeadFormModal({
             </Select>
           )}
         </Field>
-        <Field label="Concern" optional error={errors.concern?.message}>
+        <Field label={question ? "Subject" : "Concern"} optional error={errors.concern?.message}>
           {(id) => <Input id={id} placeholder="e.g. Acne scars on cheeks" maxLength={200} invalid={!!errors.concern} {...register("concern")} />}
         </Field>
-        <Field label="Preferred date" optional error={errors.preferred_date?.message}>
-          {(id) => <Input id={id} type="date" min={today} invalid={!!errors.preferred_date} {...register("preferred_date")} />}
-        </Field>
-        <Field label="Preferred time" optional>
-          {(id) => (
-            <Select id={id} {...register("preferred_time_window")}>
-              <option value="">No preference</option>
-              {PREFERRED_TIME_WINDOWS.map((t) => (
-                <option key={t} value={t}>
-                  {t}
-                </option>
-              ))}
-            </Select>
-          )}
-        </Field>
+        {!question && (
+          <>
+            <Field label="Preferred date" optional error={errors.preferred_date?.message}>
+              {(id) => <Input id={id} type="date" min={today} invalid={!!errors.preferred_date} {...register("preferred_date")} />}
+            </Field>
+            <Field label="Preferred time" optional>
+              {(id) => (
+                <Select id={id} {...register("preferred_time_window")}>
+                  <option value="">No preference</option>
+                  {PREFERRED_TIME_WINDOWS.map((t) => (
+                    <option key={t} value={t}>
+                      {t}
+                    </option>
+                  ))}
+                </Select>
+              )}
+            </Field>
+          </>
+        )}
         <Field label="Source" required hint={sourceLocked ? "Website enquiries keep their source." : undefined}>
           {(id) => (
             <Select id={id} disabled={sourceLocked} {...register("source")}>
@@ -319,7 +326,7 @@ export function LeadFormModal({
               <Input id={id} value={LEAD_STATUS_LABEL[lead!.status]} disabled readOnly />
             ) : (
               <Select id={id} {...register("status")}>
-                {FORM_STATUSES.map((s) => (
+                {formStatuses.map((s) => (
                   <option key={s} value={s}>
                     {LEAD_STATUS_LABEL[s]}
                   </option>

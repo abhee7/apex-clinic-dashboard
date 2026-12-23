@@ -19,6 +19,7 @@ import { Avatar, Badge, Button, DetailList, Field, Select, SlideOver, Skeleton, 
 import { errorMessage } from "@/lib/supabase";
 import { mailtoHref, telHref, whatsappHref } from "@/lib/contact";
 import { cn, formatDate, formatINR, formatPhone, formatTime12, formatWeekday, timeAgo } from "@/lib/utils";
+import { ENQUIRY_KIND_LABEL, ENQUIRY_KIND_TONE } from "@/lib/status";
 import { isValidISODate, timeToMinutes } from "@/lib/dates";
 import { SlotPicker } from "@/features/appointments/SlotPicker";
 import { DuplicatePatientDialog } from "@/features/appointments/DuplicatePatientDialog";
@@ -65,9 +66,15 @@ export function RequestReview({ leadId, onClose, onDone }: { leadId: string | nu
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="truncate text-[17px] font-semibold tracking-[-0.015em] text-ink-950">{lead.full_name}</h2>
-                <Badge size="sm" tone="amber" dot>
-                  Request
-                </Badge>
+                {lead.enquiry_kind === "question" ? (
+                  <Badge size="sm" tone={ENQUIRY_KIND_TONE.question}>
+                    {ENQUIRY_KIND_LABEL.question}
+                  </Badge>
+                ) : (
+                  <Badge size="sm" tone="amber" dot>
+                    Request
+                  </Badge>
+                )}
               </div>
               <p className="mt-0.5 text-[12.5px] text-ink-500">
                 <span className="font-mono text-[11.5px]">{lead.enquiry_ref}</span> · {lead.source === "website" ? "Website" : lead.source.replace("_", "-")} · received {timeAgo(lead.created_at)}
@@ -104,7 +111,10 @@ function Review({ lead, onClose, onDone }: { lead: LeadRow; onClose: () => void;
   const propose = useProposeTime();
   const reject = useRejectRequest();
   const today = istToday();
-  const pending = lead.status === "appointment_requested" || lead.status === "new" || lead.status === "contacted" || lead.status === "interested";
+  // General questions have no requested slot: they're handled (and booked) from the lead record.
+  const question = lead.enquiry_kind === "question";
+  const pending =
+    !question && (lead.status === "appointment_requested" || lead.status === "new" || lead.status === "contacted" || lead.status === "interested");
 
   const defaultDate = lead.proposed_starts_at ? istDate(lead.proposed_starts_at) : lead.preferred_date && lead.preferred_date >= today ? lead.preferred_date : today;
   const [dermId, setDermId] = useState("");
@@ -137,10 +147,14 @@ function Review({ lead, onClose, onDone }: { lead: LeadRow; onClose: () => void;
     () => [
       { label: "Phone", icon: Phone, value: <span className="tabular">{formatPhone(lead.phone_e164)}</span> },
       { label: "Email", icon: Mail, value: lead.email ?? undefined },
-      { label: "Service", icon: Stethoscope, value: svc?.name ?? (lead.service_id ? "—" : "Not specified") },
-      { label: "Concern", icon: Stethoscope, value: lead.concern ?? undefined },
-      { label: "Preferred date", icon: CalendarDays, value: lead.preferred_date ? formatWeekday(lead.preferred_date) : "Any day" },
-      { label: "Preferred time", icon: Clock, value: lead.preferred_time_window ?? "Any time" },
+      ...(lead.enquiry_kind === "question"
+        ? [{ label: "Subject", icon: Stethoscope, value: lead.concern ?? undefined }]
+        : [
+            { label: "Service", icon: Stethoscope, value: svc?.name ?? (lead.service_id ? "—" : "Not specified") },
+            { label: "Concern", icon: Stethoscope, value: lead.concern ?? undefined },
+            { label: "Preferred date", icon: CalendarDays, value: lead.preferred_date ? formatWeekday(lead.preferred_date) : "Any day" },
+            { label: "Preferred time", icon: Clock, value: lead.preferred_time_window ?? "Any time" },
+          ]),
       {
         label: "Age / gender",
         icon: UserRound,
@@ -295,7 +309,17 @@ function Review({ lead, onClose, onDone }: { lead: LeadRow; onClose: () => void;
 
   return (
     <div className="space-y-6 px-6 py-5">
-      {!pending && (
+      {question ? (
+        <div className="flex items-start gap-2.5 rounded-xl bg-sky-50 px-4 py-3 text-[13px] text-sky-900 ring-1 ring-inset ring-sky-600/15">
+          <Info size={15} className="mt-0.5 shrink-0" />
+          <span>
+            This is a general question from the website, not an appointment request. Reply, convert or book it from the lead record.{" "}
+            <button type="button" className="font-medium underline" onClick={() => navigate(`/leads?id=${lead.id}`)}>
+              Open the lead
+            </button>
+          </span>
+        </div>
+      ) : !pending && (
         <div className="flex items-start gap-2.5 rounded-xl bg-sky-50 px-4 py-3 text-[13px] text-sky-900 ring-1 ring-inset ring-sky-600/15">
           <Info size={15} className="mt-0.5 shrink-0" />
           <span>

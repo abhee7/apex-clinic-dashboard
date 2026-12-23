@@ -1,11 +1,26 @@
 /* Small building blocks shared by the leads table, board and panel. */
 import type { ReactNode } from "react";
-import { Archive, ArchiveRestore, BellRing, CalendarPlus, Eye, Globe, Pencil, Trash2, UserCheck, UserRound, XCircle, type LucideIcon } from "lucide-react";
+import {
+  Archive,
+  ArchiveRestore,
+  BellRing,
+  CalendarPlus,
+  Eye,
+  Globe,
+  MessageCircleQuestion,
+  Pencil,
+  Trash2,
+  UserCheck,
+  UserRound,
+  XCircle,
+  type LucideIcon,
+} from "lucide-react";
 import type { LeadRow, LeadSource, LeadStatus } from "@/data/db";
 import { LEAD_STATUSES } from "@/data/api/leads";
 import { Badge, type FloatingMenuEntry } from "@/components/ui";
+import { ENQUIRY_KIND_LABEL, ENQUIRY_KIND_TONE } from "@/lib/status";
 import { cn, formatDateShort } from "@/lib/utils";
-import { LEAD_STATUS_LABEL, LEAD_STATUS_TONE, SOURCE_LABEL, SOURCE_TONE, TONE_DOT, followUpState } from "./leadUtils";
+import { LEAD_STATUS_LABEL, LEAD_STATUS_TONE, SOURCE_LABEL, SOURCE_TONE, TONE_DOT, followUpState, isQuestion, statusAllowedFor } from "./leadUtils";
 
 /** Every action a row, card or panel can trigger; implemented once by LeadsPage. */
 export interface LeadActions {
@@ -35,6 +50,17 @@ export function LeadSourceBadge({ source, size = "sm" }: { source: LeadSource; s
     <Badge tone={SOURCE_TONE[source]} size={size}>
       {source === "website" && <Globe size={11} strokeWidth={2.2} aria-hidden className="-ml-0.5" />}
       {SOURCE_LABEL[source]}
+    </Badge>
+  );
+}
+
+/** Small "Question" marker for general questions; appointment requests (the default) show nothing. */
+export function EnquiryKindBadge({ lead, size = "sm" }: { lead: Pick<LeadRow, "enquiry_kind">; size?: "sm" | "md" }) {
+  if (!isQuestion(lead)) return null;
+  return (
+    <Badge tone={ENQUIRY_KIND_TONE.question} size={size}>
+      <MessageCircleQuestion size={11} strokeWidth={2.2} aria-hidden className="-ml-0.5" />
+      {ENQUIRY_KIND_LABEL.question}
     </Badge>
   );
 }
@@ -100,7 +126,7 @@ export function ActionLink({ href, icon: Icon, children, external, title }: { hr
 }
 
 export function statusEntries(lead: LeadRow, actions: LeadActions): FloatingMenuEntry[] {
-  return LEAD_STATUSES.filter((s) => s !== lead.status).map((s) => ({
+  return LEAD_STATUSES.filter((s) => s !== lead.status && statusAllowedFor(lead, s)).map((s) => ({
     label: s === "converted" ? "Converted (patient)…" : s === "lost" ? "Lost…" : s === "appointment_scheduled" ? "Schedule appointment…" : LEAD_STATUS_LABEL[s],
     dot: TONE_DOT[LEAD_STATUS_TONE[s]],
     onClick: () => actions.changeStatus(lead, s),

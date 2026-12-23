@@ -35,7 +35,7 @@ import { LeadsKanban } from "./LeadsKanban";
 import { LeadsCardList, LeadsTable } from "./LeadsTable";
 import { PipelineStrip, PipelineStripSkeleton } from "./PipelineStrip";
 import type { LeadActions } from "./LeadBits";
-import { LEAD_STATUS_LABEL, LOST_REASONS, exportLeadsCSV, type ViewMode } from "./leadUtils";
+import { LEAD_STATUS_LABEL, LOST_REASONS, exportLeadsCSV, isPendingRequest, statusAllowedFor, type ViewMode } from "./leadUtils";
 
 const BOARD_LIMIT = 300;
 
@@ -166,7 +166,8 @@ export default function LeadsPage() {
   const schedule = useCallback(
     (lead: LeadRow) => {
       // Requests (website or phone) go through the review flow; they're never confirmed blindly.
-      if (lead.status === "appointment_requested") navigate(`/appointments?request=${lead.id}`);
+      // Questions have no requested slot: they are booked directly.
+      if (isPendingRequest(lead)) navigate(`/appointments?request=${lead.id}`);
       else setBooking({ open: true, leadId: lead.id });
     },
     [navigate],
@@ -187,6 +188,10 @@ export default function LeadsPage() {
         if (status === lead.status) return;
         if (lead.status === "converted") {
           toast({ tone: "info", title: "Converted leads stay converted", description: "Open the patient record to continue." });
+          return;
+        }
+        if (!statusAllowedFor(lead, status)) {
+          toast({ tone: "info", title: "Questions are booked directly", description: "Use Schedule to book an appointment for this enquiry." });
           return;
         }
         if (status === "converted") setConvertDlg(lead);

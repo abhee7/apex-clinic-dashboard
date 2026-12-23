@@ -80,6 +80,13 @@ export const PREFERRED_TIME_WINDOWS: readonly PreferredTimeWindow[] = [
   "Any time",
 ] as const;
 
+/**
+ * leads.enquiry_kind: what the enquirer asked for. 'appointment' = appointment request
+ * (default, also for manual leads); 'question' = general contact-form question
+ * (website status 'new', no service / preferred date / preferred time).
+ */
+export type EnquiryKind = "appointment" | "question";
+
 /** Patient document categories the receptionist may upload/read (others are clinical). */
 export const NON_CLINICAL_DOCUMENT_CATEGORIES: readonly DocumentCategory[] = ["consent", "id_proof"] as const;
 
@@ -602,6 +609,7 @@ export type Database = {
           source_page: string | null;
           source: LeadSource;
           status: LeadStatus;
+          enquiry_kind: EnquiryKind;
           lost_reason: string | null;
           proposed_starts_at: string | null;
           assigned_to: string | null;
@@ -634,6 +642,8 @@ export type Database = {
           /** 'website' is reserved for the public endpoint */
           source?: LeadSource;
           status?: LeadStatus;
+          /** default 'appointment'; website questions are created by the public endpoint */
+          enquiry_kind?: EnquiryKind;
           lost_reason?: string | null;
           proposed_starts_at?: string | null;
           assigned_to?: string | null;

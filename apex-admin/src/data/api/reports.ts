@@ -6,6 +6,7 @@ import { istDayRange, must } from "./common";
 import type {
   AppointmentStatus,
   AppointmentType,
+  EnquiryKind,
   LeadSource,
   LeadStatus,
   ReportAppointments,
@@ -281,6 +282,7 @@ export interface EnquiryItem {
   service_name: string | null;
   source: LeadSource;
   status: LeadStatus;
+  enquiry_kind: EnquiryKind;
   follow_up_date: string | null;
   created_at: string;
 }
@@ -313,13 +315,13 @@ export function usePendingEnquiries(today: string, limit = 6) {
       const [list, newCount, requestCount, overdueCount] = await Promise.all([
         s
           .from("leads")
-          .select("id, lead_no, full_name, phone_e164, concern, source, status, follow_up_date, created_at, service:services(name)", { count: "exact" })
+          .select("id, lead_no, full_name, phone_e164, concern, source, status, enquiry_kind, follow_up_date, created_at, service:services(name)", { count: "exact" })
           .in("status", OPEN_ENQUIRY_STATUSES)
           .is("archived_at", null)
           .order("created_at", { ascending: false })
           .limit(limit),
         headCount(open().eq("status", "new")),
-        headCount(open().eq("status", "appointment_requested")),
+        headCount(open().eq("status", "appointment_requested").eq("enquiry_kind", "appointment")),
         headCount(open().in("status", OPEN_ENQUIRY_STATUSES).lt("follow_up_date", today)),
       ]);
       if (list.error) throw list.error;
