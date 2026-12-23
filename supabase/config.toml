@@ -13,7 +13,7 @@ max_rows = 1000
 
 [db]
 port = 54322
-major_version = 15
+major_version = 17
 
 [db.seed]
 # Configuration only (services, templates, settings). Never demo data.
@@ -26,14 +26,12 @@ file_size_limit = "10MiB"
 
 [auth]
 enabled = true
-# The admin SPA on GitHub Pages (owner decision for the pilot).
-# Accepted pilot risk: github.io is a shared origin, so the staff session in
-# browser storage is readable by any script served from abhee7.github.io.
-# Move the admin app to its own origin (e.g. admin.<clinic-domain>) before
-# scaling, and update site_url / redirect URLs / ALLOWED_ORIGINS. See README.
-site_url = "https://abhee7.github.io/apex-clinic-dashboard/apex-clinic/admin/"
+# The admin SPA is hosted on Vercel, on its own origin (no shared-origin risk).
+# If it moves (e.g. admin.<clinic-domain>), update site_url / redirect URLs and
+# ALLOWED_ORIGINS (supabase/scripts/deploy-functions.ps1). See README.
+site_url = "https://apex-admin-khaki.vercel.app/"
 additional_redirect_urls = [
-  "https://abhee7.github.io/apex-clinic-dashboard/apex-clinic/admin/",
+  "https://apex-admin-khaki.vercel.app/",
   "http://localhost:5173/"
 ]
 # 1 hour access tokens; refresh tokens rotate.
